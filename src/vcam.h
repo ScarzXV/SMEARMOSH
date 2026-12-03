@@ -7,7 +7,7 @@ namespace sm {
 
 // SMEARMOSH's own virtual camera output. One implementation per OS:
 //   Linux   : v4l2loopback device (implemented)
-//   Windows : Media Foundation virtual camera, Win11 22H2+ (TODO)
+//   Windows : Media Foundation virtual camera (Windows 11), see vcam_win.cpp + vcam_win/
 //   macOS   : CoreMediaIO camera extension (TODO)
 class VirtualCam {
 public:
@@ -22,5 +22,13 @@ public:
 };
 
 std::unique_ptr<VirtualCam> createVirtualCam();
+
+// One-time setup. Windows needs the camera DLL copied to ProgramData and registered (admin).
+enum class VcamSetup { NotNeeded, Installed, NotInstalled, Unsupported };
+VcamSetup vcamSetupState(std::string* detail = nullptr);
+bool vcamInstall(std::string& err);     // Windows: shows a UAC prompt, waits for it
+bool vcamUninstall(std::string& err);
+// Handles the elevated "--install-vcam" / "--uninstall-vcam" runs. Returns -1 if not one of them.
+int vcamHandleCommandLine(int argc, char** argv);
 
 }  // namespace sm

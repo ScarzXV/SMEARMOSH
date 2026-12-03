@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SMEARMOSH VERSION 0.2.0 LANGUAGES C CXX)
+project(SMEARMOSH VERSION 0.3.0 LANGUAGES C CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -53,10 +53,10 @@ target_link_libraries(smearmosh_core PUBLIC imgui_core)
 
 # ---- SMEARMOSH --------------------------------------------------------------
 set(APP_SOURCES
-  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp
+  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp
   src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
 if(WIN32)
-  list(APPEND APP_SOURCES assets/smearmosh.rc)
+  list(APPEND APP_SOURCES assets/smearmosh.rc src/vcam_win.cpp)
 endif()
 add_executable(smearmosh ${APP_SOURCES})
 target_link_libraries(smearmosh PRIVATE smearmosh_core glfw glad imgui)
@@ -70,7 +70,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(smearmosh PRIVATE Threads::Threads)
 
 if(WIN32)
-  target_link_libraries(smearmosh PRIVATE ole32 uuid shell32 comdlg32)
+  target_link_libraries(smearmosh PRIVATE ole32 uuid shell32 comdlg32 mfplat mfuuid advapi32)
   set_target_properties(smearmosh PROPERTIES WIN32_EXECUTABLE TRUE)   # no console window
   if(MSVC)
     target_link_options(smearmosh PRIVATE /ENTRY:mainCRTStartup)
@@ -84,6 +84,19 @@ else()
 endif()
 if(APPLE)
   target_link_libraries(smearmosh PRIVATE "-framework OpenGL")
+endif()
+
+# ---- Windows virtual camera source (loaded by the Windows Frame Server) -------
+# Fully static: the Frame Server can't see MSYS2's DLLs.
+if(WIN32)
+  add_library(smearmosh_vcam SHARED vcam_win/vcam_source.cpp vcam_win/vcam_source.def)
+  set_target_properties(smearmosh_vcam PROPERTIES PREFIX "" OUTPUT_NAME "smearmosh_vcam")
+  target_include_directories(smearmosh_vcam PRIVATE src)
+  target_link_libraries(smearmosh_vcam PRIVATE mfplat mfuuid ole32 uuid advapi32)
+  if(NOT MSVC)
+    target_link_options(smearmosh_vcam PRIVATE -static -static-libgcc -static-libstdc++)
+  endif()
+  add_dependencies(smearmosh smearmosh_vcam)
 endif()
 
 # Headless CPU-renderer self test (no window / GPU needed)

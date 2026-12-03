@@ -21,6 +21,9 @@ bool sliderRow(const char* label, float* v, float lo, float hi, float def, const
 bool sliderRowInt(const char* label, int* v, int lo, int hi, int def, const char* fmt = "%d",
                   const char* tip = nullptr);
 void rowLabel(const char* label, bool active = false);
+// One bar with two handles (low / high). Right-click resets.
+bool rangeRow(const char* label, float* lo, float* hi, float vmin, float vmax, float defLo, float defHi,
+              const char* tip = nullptr);
 
 // Swatch + hex; click opens a hue wheel picker with hex entry.
 bool colorRow(const char* label, float col[3]);

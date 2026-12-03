@@ -8,7 +8,7 @@ namespace sm {
 //   A adjust (tone, hue, levels, glitch, noise, threshold)
 //   B detail (blur, sharpen)
 //   C style  (fit/fill, dither layer, ASCII layer)
-//   post     (glow, sparkle on the finished art)
+//   post     (glow on the subject, sparkle, hue shift over everything)
 // Output: RGBA8, bottom row first (GL orientation).
 class CpuRenderer {
 public:
@@ -25,7 +25,8 @@ private:
     int w_ = 0, h_ = 0;
     std::vector<uint8_t> out_;
     int sw_ = 0, sh_ = 0;
-    Img src_, a_, b_, tmp_, glow_;
+    Img src_, a_, b_, tmp_, glow_, maskLo_;
+    std::vector<float> mask_;   // per output px: subject brightness (keeps glow on the subject)
 };
 
 }  // namespace sm

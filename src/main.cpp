@@ -22,6 +22,7 @@
 #include "platform.h"
 #include "renderer_cpu.h"
 #include "renderer_gpu.h"
+#include "replay.h"
 #include "ui.h"
 #include "vcam.h"
 
@@ -41,6 +42,8 @@ static const int kResShort[] = {360, 540, 720, 1080, 1440};
 static const char* kResNames = "360p\0" "540p\0" "720p\0" "1080p\0" "1440p\0";
 static const float kAspects[] = {0.0f, 16.f / 9, 9.f / 16, 4.f / 3, 3.f / 4, 1.0f, 21.f / 9};
 static const char* kAspectNames = "Source\0" "16:9\0" "9:16\0" "4:3\0" "3:4\0" "1:1\0" "21:9\0";
+static const int kClipMaxSeconds = 120;
+static const int kClipFps = 30;
 
 // ---------------------------------------------------------------------------
 struct App {
@@ -94,6 +97,17 @@ struct App {
     std::vector<uint8_t> readbuf, flipped;
     bool haveReadback = false;
 
+    // clip (instant replay)
+    ReplayBuffer replay;
+    double clipStart = 0;
+    int clipPushed = 0;
+    float clipCustom = 45.0f;
+    bool openClipPopup = false;
+
+    // virtual camera setup (Windows install state)
+    VcamSetup vcamState = VcamSetup::NotNeeded;
+    std::string vcamStateText;
+
     struct ExportJob {
         bool active = false, isVideo = false;
         Decoder dec;
@@ -145,8 +159,27 @@ struct App {
             if (vcam->start(outW, outH, 30, settings.vcamName, err)) vcamMsg = "Live on " + vcam->deviceName();
             else vcamMsg = err;
         }
+        if (replay.running()) startReplay();   // new size: buffer starts over
         cpuNeedsRender = true;
     }
+
+    void startReplay() {
+        replay.stop();
+        if (!settings.clipBuffer) return;
+        std::string err;
+        if (replay.start(outW, outH, kClipFps, kClipMaxSeconds, err)) { clipStart = glfwGetTime(); clipPushed = 0; }
+        else notify("Clip buffer: " + err, 6);
+    }
+
+    void saveClip(double seconds) {
+        if (!replay.running()) { notify("Turn on the clip buffer in Settings first."); return; }
+        std::string path = joinPath(exportDir(), timestampName("SMEARMOSH_clip", "mp4"));
+        std::string err;
+        if (replay.saveClip(seconds, path, err)) notify("Saving clip...");
+        else notify("Clip: " + err, 5);
+    }
+
+    void refreshVcamState() { vcamState = vcamSetupState(&vcamStateText); }
 
     void uploadFrame(const Frame& f) {
         if (useGpu) gpu.upload(f);
@@ -380,7 +413,20 @@ struct App {
             vcamNext = now + 1.0 / 30.0;
             vcam->send(outputTopFirst().data());
         }
+        if (replay.running()) {
+            int expected = int((now - clipStart) * kClipFps) + 1;
+            int n = 0;
+            while (clipPushed < expected && n++ < 2) {
+                replay.push(outputTopFirst().data());
+                clipPushed++;
+            }
+            if (clipPushed < expected) clipPushed = expected;
+        }
+        std::string r = replay.takeResult();
+        if (!r.empty()) notify(r, 7);
     }
+
+    void drawClipPopup();
 
     // ---------------------------------------------------------------
     void drawTopBar(float h);
@@ -448,7 +494,7 @@ void App::drawTopBar(float h) {
     const float bw = 96 * uiScale;
     const float fpsW = ImGui::CalcTextSize("000.0 FPS").x;
     const float gap = 4 * uiScale;
-    float x = ImGui::GetWindowWidth() - 12 * uiScale - fpsW - 16 * uiScale - bw * 3 - gap * 2;
+    float x = ImGui::GetWindowWidth() - 12 * uiScale - fpsW - 16 * uiScale - bw * 4 - gap * 3;
     ImGui::SameLine();
     ImGui::SetCursorPos(ImVec2(std::max(x, ImGui::GetCursorPosX() + 10), cy));
     ImGui::BeginDisabled(exp.active);
@@ -469,6 +515,14 @@ void App::drawTopBar(float h) {
     if (ImGui::Button(recLabel, ImVec2(bw, 0))) toggleRecording();
     if (recOn) ImGui::PopStyleColor(2);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Record the live preview to MP4 (Ctrl+R)");
+    next(4, cy);
+    ImGui::BeginDisabled(!settings.clipBuffer);
+    if (replay.saving()) ImGui::Button("Saving...###clip", ImVec2(bw, 0));
+    else if (ImGui::Button("Clip###clip", ImVec2(bw, 0))) openClipPopup = true;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(settings.clipBuffer ? "Save the last 5 s to 2 min of the preview (Ctrl+K)"
+                                              : "Clip buffer is off (Settings)");
     ImGui::EndDisabled();
     next(4, cy);
     ImGui::BeginDisabled(exp.active || media.kind() == SourceKind::None || media.kind() == SourceKind::Camera);
@@ -485,6 +539,37 @@ void App::drawTopBar(float h) {
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+}
+
+void App::drawClipPopup() {
+    if (openClipPopup) { ImGui::OpenPopup("Save clip"); openClipPopup = false; }
+    ImGui::SetNextWindowSize(ImVec2(360 * uiScale, 0));
+    ImVec2 c(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.35f);
+    ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Save clip", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    const double have = replay.bufferedSeconds();
+    ImGui::TextUnformatted("How much of the last moments should be saved?");
+    ImGui::TextDisabled("Buffered: %d s of %d s", int(have), kClipMaxSeconds);
+    ImGui::Spacing();
+    struct Opt { const char* label; int secs; };
+    const Opt opts[] = {{"5 s", 5}, {"10 s", 10}, {"15 s", 15}, {"30 s", 30}, {"1 min", 60}, {"2 min", 120}};
+    const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2) / 3;
+    for (int i = 0; i < 6; ++i) {
+        if (i % 3) ImGui::SameLine();
+        bool enough = have + 0.5 >= opts[i].secs;
+        if (!enough) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (accentButton(opts[i].label, ImVec2(bw, 0))) { saveClip(opts[i].secs); ImGui::CloseCurrentPopup(); }
+        if (!enough) ImGui::PopStyleColor();
+        if (!enough && ImGui::IsItemHovered()) ImGui::SetTooltip("Only %d s buffered so far: the clip will be shorter", int(have));
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    ui::sliderRow("Custom", &clipCustom, 5.0f, float(kClipMaxSeconds), 45.0f, "%.0f s");
+    float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (ImGui::Button("Cancel", ImVec2(half, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (accentButton("Save custom", ImVec2(half, 0))) { saveClip(clipCustom); ImGui::CloseCurrentPopup(); }
+    ImGui::EndPopup();
 }
 
 void App::tabStyle() {
@@ -556,7 +641,8 @@ void App::tabStyle() {
         params.saturation = keep.saturation; params.hueShift = keep.hueShift; params.lumLo = keep.lumLo;
         params.lumHi = keep.lumHi; params.threshold = keep.threshold; params.blur = keep.blur;
         params.sharpen = keep.sharpen; params.glow = keep.glow; params.glowRadius = keep.glowRadius;
-        params.sparkle = keep.sparkle; params.pulse = keep.pulse; params.pulseBpm = keep.pulseBpm;
+        params.sparkle = keep.sparkle; params.sparkleSize = keep.sparkleSize; params.pulse = keep.pulse;
+        params.pulseBpm = keep.pulseBpm; params.pulseShape = keep.pulseShape;
         params.stutter = keep.stutter; params.glitch = keep.glitch; params.noise = keep.noise;
         params.fill = keep.fill;
         charsetIdx = 0; sortDensity = true; glyphsDirty = true;
@@ -567,11 +653,12 @@ void App::tabEffects() {
     Params d;
     int active = 0;
     float* vals[] = {&params.brightness, &params.contrast, &params.gamma, &params.saturation, &params.hueShift,
-                     &params.lumLo, &params.lumHi, &params.threshold, &params.blur, &params.sharpen, &params.glow,
+                     &params.threshold, &params.blur, &params.sharpen, &params.glow,
                      &params.sparkle, &params.pulse, &params.stutter, &params.glitch, &params.noise};
-    float defs[] = {d.brightness, d.contrast, d.gamma, d.saturation, d.hueShift, d.lumLo, d.lumHi, d.threshold,
+    float defs[] = {d.brightness, d.contrast, d.gamma, d.saturation, d.hueShift, d.threshold,
                     d.blur, d.sharpen, d.glow, d.sparkle, d.pulse, d.stutter, d.glitch, d.noise};
-    for (int i = 0; i < 16; ++i) active += *vals[i] != defs[i];
+    for (int i = 0; i < 14; ++i) active += *vals[i] != defs[i];
+    active += (params.lumLo != d.lumLo || params.lumHi != d.lumHi);
     const float resetX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 110 * uiScale;
     ImGui::AlignTextToFramePadding();
     if (active) ImGui::TextColored(ui::accent(), "%d effect%s active", active, active == 1 ? "" : "s");
@@ -585,19 +672,8 @@ void App::tabEffects() {
     ui::sliderRow("Gamma", &params.gamma, 0.2f, 3.0f, d.gamma);
     ui::sliderRow("Saturation", &params.saturation, 0.0f, 3.0f, d.saturation);
     ui::sliderRow("Hue shift", &params.hueShift, -180.0f, 180.0f, d.hueShift, "%.0f deg");
-    {
-        ImGui::PushID("lum");
-        ui::rowLabel("Luminance", params.lumLo != d.lumLo || params.lumHi != d.lumHi);
-        float lh[2] = {params.lumLo, params.lumHi};
-        if (ImGui::SliderFloat2("##lum", lh, 0.0f, 1.0f, "%.2f")) {
-            params.lumLo = std::min(lh[0], lh[1] - 0.02f);
-            params.lumHi = std::max(lh[1], params.lumLo + 0.02f);
-        }
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { params.lumLo = d.lumLo; params.lumHi = d.lumHi; }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("Black point / white point. Squeeze the range to punch up the art.\nRight-click to reset");
-        ImGui::PopID();
-    }
+    ui::rangeRow("Luminance", &params.lumLo, &params.lumHi, 0.0f, 1.0f, d.lumLo, d.lumHi,
+                 "Black point / white point. Squeeze the range to punch up the art.");
     ui::sliderRow("Threshold", &params.threshold, 0.0f, 1.0f, d.threshold, "%.2f", "Anything darker than this goes black (0 = off)");
 
     ui::section("DETAIL");
@@ -608,9 +684,17 @@ void App::tabEffects() {
     ui::sliderRow("Glow", &params.glow, 0.0f, 2.0f, d.glow, "%.2f", "Bright areas bleed light");
     ui::sliderRow("Glow radius", &params.glowRadius, 0.0f, 1.0f, d.glowRadius);
     ui::sliderRow("Sparkle", &params.sparkle, 0.0f, 1.0f, d.sparkle, "%.2f", "Twinkling glints on bright spots");
+    ImGui::BeginDisabled(params.sparkle <= 0);
+    ui::sliderRow("Sparkle size", &params.sparkleSize, 0.0f, 1.0f, d.sparkleSize);
+    ImGui::EndDisabled();
     ui::sliderRow("Pulse", &params.pulse, 0.0f, 1.0f, d.pulse, "%.2f", "Beat-synced brightness + glow flash");
     ImGui::BeginDisabled(params.pulse <= 0);
     ui::sliderRow("Pulse BPM", &params.pulseBpm, 40.0f, 200.0f, d.pulseBpm, "%.0f bpm");
+    ui::rowLabel("Velocity", params.pulseShape != d.pulseShape);
+    {
+        const char* shapes[] = {"Smooth", "Bouncy", "Aggressive"};
+        ui::segmented("pshape", &params.pulseShape, shapes, 3);
+    }
     ImGui::EndDisabled();
 
     ui::section("MOTION & GLITCH");
@@ -635,6 +719,17 @@ void App::tabOutput() {
 
     bool vOn = vcam->running();
     ui::section("VIRTUAL CAMERA", &vOn);
+    if (vcamState == VcamSetup::NotInstalled || vcamState == VcamSetup::Unsupported) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(ImVec4(1, 0.8f, 0.45f, 1), "%s", vcamStateText.c_str());
+        ImGui::PopTextWrapPos();
+        if (vcamState == VcamSetup::NotInstalled && accentButton("Install virtual camera", ImVec2(-1, 0))) {
+            std::string err;
+            if (vcamInstall(err)) notify("Virtual camera installed. Turn it on above.", 6);
+            else notify(err, 7);
+            refreshVcamState();
+        }
+    }
     if (vOn != vcam->running()) {
         if (vOn) {
             std::string err;
@@ -643,6 +738,20 @@ void App::tabOutput() {
         } else { vcam->stop(); vcamMsg.clear(); }
     }
     ImGui::TextDisabled("Shows up as \"%s\" (rename in Settings)", settings.vcamName.c_str());
+    if (vcamState == VcamSetup::Installed) {
+        if (ImGui::SmallButton("Reinstall")) {
+            std::string err;
+            if (vcamInstall(err)) notify("Virtual camera reinstalled", 5); else notify(err, 7);
+            refreshVcamState();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Uninstall")) {
+            if (vcam->running()) vcam->stop();
+            std::string err;
+            if (vcamUninstall(err)) notify("Virtual camera removed", 5); else notify(err, 7);
+            refreshVcamState();
+        }
+    }
     if (!vcamMsg.empty()) {
         ImGui::PushTextWrapPos(0);
         if (vcam->running()) ImGui::TextColored(ImVec4(0.5f, 1, 0.6f, 1), "%s", vcamMsg.c_str());
@@ -758,6 +867,18 @@ void App::tabSettings() {
     ImGui::TextDisabled("How the camera appears in OBS, Discord, etc. Restart the virtual camera to apply.");
     ImGui::PopTextWrapPos();
 
+    bool clipOn = settings.clipBuffer;
+    ui::section("CLIP BUFFER", &clipOn);
+    if (clipOn != settings.clipBuffer) {
+        settings.clipBuffer = clipOn;
+        settings.save();
+        if (clipOn) startReplay(); else replay.stop();
+    }
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("Keeps the last 2 minutes of the preview ready so the Clip button can save 5 s - 2 min. "
+                        "Uses ~100 MB of memory at 720p.");
+    ImGui::PopTextWrapPos();
+
     ui::section("PERFORMANCE");
     ui::rowLabel("VSync");
     if (ImGui::Checkbox("##vs", &settings.vsync)) { glfwSwapInterval(settings.vsync ? 1 : 0); settings.save(); }
@@ -780,6 +901,7 @@ void App::tabSettings() {
     ImGui::Spacing();
     ImGui::TextDisabled("Shortcuts");
     ImGui::TextDisabled("  Ctrl+O open   Ctrl+S PNG   Ctrl+R record");
+    ImGui::TextDisabled("  Ctrl+K clip");
     ImGui::TextDisabled("  Space pause   F fit view   Wheel zoom");
 }
 
@@ -940,6 +1062,8 @@ void App::drawStatusBar(float y, float w, float h) {
 
 // ---------------------------------------------------------------------------
 int main(int argc, char** argv) {
+    int installed = vcamHandleCommandLine(argc, argv);   // elevated virtual-camera install run
+    if (installed >= 0) return installed;
     App app;
     app.settings.load();
     bool forceCpu = app.settings.forceCpu;
@@ -1022,6 +1146,8 @@ int main(int argc, char** argv) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, app.outW, app.outH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
     app.vcam = createVirtualCam();
+    app.refreshVcamState();
+    app.startReplay();
     app.refreshCameras();
     if (!startFile.empty()) app.openPath(startFile);
     else app.notify(std::string("Welcome to SMEARMOSH v") + kAppVersion + ". Open a file or drop one in.");
@@ -1040,6 +1166,7 @@ int main(int argc, char** argv) {
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_O)) app.openDialog();
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S) && !app.exp.active) app.savePngNow();
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_R) && !app.exp.active) app.toggleRecording();
+            if (ctrl && ImGui::IsKeyPressed(ImGuiKey_K) && app.settings.clipBuffer) app.openClipPopup = true;
             if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_Space) && app.media.kind() == SourceKind::Video)
                 app.media.setPaused(!app.media.paused());
             if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_F)) { app.zoom = 1; app.pan = ImVec2(0, 0); }
@@ -1064,6 +1191,7 @@ int main(int argc, char** argv) {
         app.drawSidePanel(0, topH, sideW, disp.y - topH - statusH);
         app.drawPreview(sideW, topH, disp.x - sideW, disp.y - topH - statusH);
         app.drawStatusBar(disp.y - statusH, disp.x, statusH);
+        app.drawClipPopup();
 
         ImGui::Render();
         int fbw, fbh;
@@ -1077,6 +1205,7 @@ int main(int argc, char** argv) {
     }
 
     if (app.exp.active) app.finishExport(true);
+    app.replay.stop();
     if (app.rec.isOpen()) app.rec.close();
     app.vcam->stop();
     app.media.close();

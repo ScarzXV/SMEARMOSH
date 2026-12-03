@@ -21,6 +21,7 @@ struct Settings {
     bool vsync = true;
     bool forceCpu = false;
     int recordFps = 30;
+    bool clipBuffer = true;   // keep the last 2 minutes ready for Clip
     void load();
     void save() const;
 };

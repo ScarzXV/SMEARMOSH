@@ -16,6 +16,34 @@ extern "C" {
 
 namespace sm {
 
+AVCodecContext* openVideoEncoder(int w, int h, int fps, bool globalHeader, bool noBFrames, std::string& name) {
+    const char* names[] = {"libx264", "h264_mf", "h264_nvenc", "h264_qsv", "h264_amf", "libopenh264", "mpeg4"};
+    for (const char* n : names) {
+        const AVCodec* c = avcodec_find_encoder_by_name(n);
+        if (!c) continue;
+        AVCodecContext* e = avcodec_alloc_context3(c);
+        e->width = w; e->height = h;
+        e->time_base = AVRational{1, fps};
+        e->framerate = AVRational{fps, 1};
+        e->pix_fmt = AV_PIX_FMT_YUV420P;
+        e->gop_size = noBFrames ? fps : fps * 2;   // replay buffer: a keyframe every second
+        e->bit_rate = int64_t(w) * h * fps / 6;    // generous: ASCII art has lots of edges
+        if (noBFrames) e->max_b_frames = 0;
+        if (globalHeader) e->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        AVDictionary* o = nullptr;
+        if (std::string(n) == "libx264") {
+            av_dict_set(&o, "preset", "veryfast", 0);
+            av_dict_set(&o, "crf", noBFrames ? "20" : "18", 0);
+            if (noBFrames) av_dict_set(&o, "bf", "0", 0);
+        }
+        int r = avcodec_open2(e, c, &o);
+        av_dict_free(&o);
+        if (r == 0) { name = n; return e; }
+        avcodec_free_context(&e);
+    }
+    return nullptr;
+}
+
 struct Encoder::Impl {
     AVFormatContext* fmt = nullptr;
     AVCodecContext* enc = nullptr;
@@ -94,26 +122,8 @@ bool Encoder::open(const std::string& path, int w, int h, int fps, std::string& 
         err = "Could not create MP4 container";
         return false;
     }
-    const char* names[] = {"libx264", "h264_mf", "h264_nvenc", "h264_qsv", "h264_amf", "libopenh264", "mpeg4"};
-    const AVCodec* codec = nullptr;
-    for (const char* n : names) {
-        const AVCodec* c = avcodec_find_encoder_by_name(n);
-        if (!c) continue;
-        AVCodecContext* e = avcodec_alloc_context3(c);
-        e->width = d.w; e->height = d.h;
-        e->time_base = AVRational{1, fps};
-        e->framerate = AVRational{fps, 1};
-        e->pix_fmt = AV_PIX_FMT_YUV420P;
-        e->gop_size = fps * 2;
-        e->bit_rate = int64_t(d.w) * d.h * fps / 6;   // generous: ASCII art has lots of edges
-        if (d.fmt->oformat->flags & AVFMT_GLOBALHEADER) e->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        AVDictionary* o = nullptr;
-        if (std::string(n) == "libx264") { av_dict_set(&o, "preset", "veryfast", 0); av_dict_set(&o, "crf", "18", 0); }
-        int r = avcodec_open2(e, c, &o);
-        av_dict_free(&o);
-        if (r == 0) { d.enc = e; codec = c; d.codec = n; break; }
-        avcodec_free_context(&e);
-    }
+    d.enc = openVideoEncoder(d.w, d.h, fps, (d.fmt->oformat->flags & AVFMT_GLOBALHEADER) != 0, false, d.codec);
+    const AVCodec* codec = d.enc ? d.enc->codec : nullptr;
     if (!codec) { err = "No H.264/MPEG-4 encoder available"; d.cleanup(); return false; }
     d.st = avformat_new_stream(d.fmt, nullptr);
     avcodec_parameters_from_context(d.st->codecpar, d.enc);

@@ -4,7 +4,12 @@
 #include <string>
 #include <vector>
 
+struct AVCodecContext;
+
 namespace sm {
+
+// Opens the best available H.264 encoder (falls back to MPEG-4). nullptr if none.
+AVCodecContext* openVideoEncoder(int w, int h, int fps, bool globalHeader, bool noBFrames, std::string& name);
 
 // MP4 (H.264 if available) writer. push() copies the frame and encodes on a worker thread.
 class Encoder {

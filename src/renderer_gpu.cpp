@@ -21,13 +21,27 @@ float hash3(uint x, uint y, uint z) {
     h ^= h >> 16u;
     return float(h & 0xFFFFFFu) / 16777216.0;
 }
-float pulseEnv(float t, float bpm) { float ph = fract(t * bpm / 60.0); return exp(-ph * 5.0); }
+float pulseEnv(float t, float bpm, int shape) {
+    float ph = fract(t * bpm / 60.0);
+    if (shape == 0) return 0.5 - 0.5 * cos(6.2831853 * ph);
+    if (shape == 1) return exp(-ph * 3.0) * abs(cos(ph * 3.14159265 * 2.5));
+    return exp(-ph * 6.0);
+}
+vec3 hueRotate(vec3 c, float deg) {
+    float Y = dot(c, vec3(0.299, 0.587, 0.114));
+    float I = dot(c, vec3(0.596, -0.274, -0.322));
+    float Q = dot(c, vec3(0.211, -0.523, 0.312));
+    float a = radians(deg), cs = cos(a), sn = sin(a);
+    float I2 = I * cs - Q * sn, Q2 = I * sn + Q * cs;
+    return clamp(vec3(Y + 0.956 * I2 + 0.621 * Q2, Y - 0.272 * I2 - 0.647 * Q2, Y - 1.106 * I2 + 1.703 * Q2), 0.0, 1.0);
+}
 )";
 
 static const char* kFragA = R"(
 uniform sampler2D uSrc;
 uniform vec2 uSize;
-uniform float uTime, uBright, uContrast, uGamma, uSat, uHue, uLumLo, uLumHi, uThresh, uNoise, uGlitch, uPulse, uBpm;
+uniform float uTime, uBright, uContrast, uGamma, uSat, uLumLo, uLumHi, uThresh, uNoise, uGlitch, uPulse, uBpm;
+uniform int uPulseShape;
 void main() {
     vec2 uv = gl_FragCoord.xy / uSize;            // v = 0 is the top row (source orientation)
     uint tick = uint(max(uTime, 0.0) * 12.0);
@@ -41,18 +55,10 @@ void main() {
         c = vec3(texture(uSrc, uv + vec2(split, 0)).r, texture(uSrc, uv).g, texture(uSrc, uv - vec2(split, 0)).b);
     } else c = texture(uSrc, uv).rgb;
 
-    float pe = uPulse * pulseEnv(uTime, uBpm);
-    c = (c + uBright + pe * 0.35 - 0.5) * uContrast + 0.5;
+    float pe = uPulse * pulseEnv(uTime, uBpm, uPulseShape);
+    c = (c + uBright + pe * 0.25 - 0.5) * uContrast + 0.5;
     float l = luma(c);
     c = l + (c - l) * uSat;
-    if (uHue != 0.0) {
-        float Y = dot(c, vec3(0.299, 0.587, 0.114));
-        float I = dot(c, vec3(0.596, -0.274, -0.322));
-        float Q = dot(c, vec3(0.211, -0.523, 0.312));
-        float a = radians(uHue), cs = cos(a), sn = sin(a);
-        float I2 = I * cs - Q * sn, Q2 = I * sn + Q * cs;
-        c = vec3(Y + 0.956 * I2 + 0.621 * Q2, Y - 0.272 * I2 - 0.647 * Q2, Y - 1.106 * I2 + 1.703 * Q2);
-    }
     c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / max(0.05, uGamma)));
     c = clamp((c - uLumLo) / max(0.01, uLumHi - uLumLo), 0.0, 1.0);
     if (uNoise > 0.0) {
@@ -131,7 +137,7 @@ void main() {
     vec2 rpos = (uOut - rsize) * 0.5;
     vec2 pf = floor(gl_FragCoord.xy);
     if (pf.x < rpos.x || pf.y < rpos.y || pf.x >= rpos.x + rsize.x || pf.y >= rpos.y + rsize.y) {
-        fragColor = vec4(uBg, 1.0); return;
+        fragColor = vec4(uBg, 0.0); return;   // alpha = subject mask (none outside the picture)
     }
     vec2 origin = floor(rpos);
     ivec2 q = ivec2(pf - origin);
@@ -140,10 +146,12 @@ void main() {
     #define TO_UV(P) vec2(((P).x - rpos.x) / rsize.x, 1.0 - ((P).y - rpos.y) / rsize.y)
 
     if (uAscii == 0 && uDither == 0) {
-        fragColor = vec4(textureLod(uB, TO_UV(pf + 0.5), max(0.0, log2(srcPerOut))).rgb, 1.0);
+        vec3 c0 = textureLod(uB, TO_UV(pf + 0.5), max(0.0, log2(srcPerOut))).rgb;
+        fragColor = vec4(c0, luma(c0));
         return;
     }
     vec3 outc = uBg;
+    float mask = 0.0;
     if (uDither == 1) {
         int ds = max(1, uDitherScale);
         ivec2 d = q / ds;
@@ -156,6 +164,7 @@ void main() {
         float a = min(L - 1.0, f + (v - f > ditherThreshold(uDitherType, d) ? 1.0 : 0.0)) / (L - 1.0);
         vec3 ink = (uDitherColor == 1) ? c : uDitherInk;
         outc = mix(uBg, ink, a);
+        mask = max(mask, l);
     }
     if (uAscii == 1 && uGlyphCount > 0) {
         ivec2 cs = ivec2(uCellW, uCellH);
@@ -172,30 +181,36 @@ void main() {
         float cov = texture(uGlyphs, vec2((float(gi) * gw + gx) / (gw * float(uGlyphCount)), gy)).r;
         vec3 ink = (uAsciiColor == 1) ? c : uAsciiInk;
         outc = mix(outc, ink, cov);
+        mask = max(mask, l);
     }
-    fragColor = vec4(outc, 1.0);
+    fragColor = vec4(outc, mask);
 }
 )";
 
 // Post: neon glow + sparkles on the finished art.
 static const char* kFragD = R"(
-uniform sampler2D uC;
+uniform sampler2D uC;                  // rgb = art, a = subject mask (source brightness)
 uniform vec2 uSize;
-uniform float uTime, uGlow, uGlowRadius, uSparkle, uPulse, uBpm;
+uniform float uTime, uGlow, uGlowRadius, uSparkle, uSparkleSize, uPulse, uBpm, uHue;
+uniform int uPulseShape;
 void main() {
     vec2 uv = gl_FragCoord.xy / uSize;
     vec3 c = texture(uC, uv).rgb;
-    float pe = uPulse * pulseEnv(uTime, uBpm);
+    float pe = uPulse * pulseEnv(uTime, uBpm, uPulseShape);
     float glowAmt = uGlow * (1.0 + pe);
     if (glowAmt > 0.0) {
         float l0 = 1.0 + uGlowRadius * 4.5;
         vec3 g = vec3(0.0);
         for (int i = 0; i < 4; ++i) g += textureLod(uC, uv, l0 + float(i) * 0.8).rgb;
-        g = max(g * 0.25 - 0.03, 0.0) * glowAmt * 3.0;
-        c = 1.0 - (1.0 - c) * (1.0 - clamp(g, 0.0, 1.0));   // screen blend
+        g = max(g * 0.25 - 0.10, 0.0) / 0.9;
+        // keep the glow on the subject: mask from source brightness, softened slightly
+        float m = textureLod(uC, uv, max(0.0, l0 - 1.0)).a;
+        m = smoothstep(0.10, 0.45, m);
+        g = clamp(g * glowAmt * 2.5 * m, 0.0, 1.0);
+        c = 1.0 - (1.0 - c) * (1.0 - g);   // screen blend
     }
     if (uSparkle > 0.0) {
-        float blk = max(8.0, floor(uSize.y / 40.0));
+        float blk = max(4.0, floor(uSize.y / 40.0 * (0.35 + uSparkleSize * 1.65)));
         uint stick = uint(max(uTime, 0.0) * 10.0);
         vec2 px = gl_FragCoord.xy;
         ivec2 b0 = ivec2(floor(px / blk));
@@ -205,7 +220,7 @@ void main() {
                 if (b.x < 0 || b.y < 0) continue;
                 if (hash3(uint(b.x), uint(b.y), stick + 77u) >= uSparkle * 0.06) continue;
                 vec2 ctr = vec2(b) * blk + floor(blk * 0.5);
-                if (luma(textureLod(uC, ctr / uSize, log2(blk)).rgb) < 0.18) continue;
+                if (textureLod(uC, ctr / uSize, log2(blk)).a < 0.45) continue;   // only on bright subject
                 float amp = 0.6 + 0.4 * hash3(uint(b.x), uint(b.y), stick + 9u);
                 vec2 d = abs(px - ctr - 0.5) / blk;
                 if (max(d.x, d.y) > 2.0) continue;
@@ -213,6 +228,7 @@ void main() {
                 c = clamp(c + sp, 0.0, 1.0);
             }
     }
+    if (uHue != 0.0) c = hueRotate(c, uHue);   // last, so it recolours ink, dither and source alike
     fragColor = vec4(c, 1.0);
 }
 )";
@@ -371,7 +387,6 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1f(U(progA_, "uContrast"), p.contrast);
     glUniform1f(U(progA_, "uGamma"), p.gamma);
     glUniform1f(U(progA_, "uSat"), p.saturation);
-    glUniform1f(U(progA_, "uHue"), p.hueShift);
     glUniform1f(U(progA_, "uLumLo"), p.lumLo);
     glUniform1f(U(progA_, "uLumHi"), p.lumHi);
     glUniform1f(U(progA_, "uThresh"), p.threshold);
@@ -379,6 +394,7 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1f(U(progA_, "uGlitch"), p.glitch);
     glUniform1f(U(progA_, "uPulse"), p.pulse);
     glUniform1f(U(progA_, "uBpm"), p.pulseBpm);
+    glUniform1i(U(progA_, "uPulseShape"), p.pulseShape);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindTexture(GL_TEXTURE_2D, a_.tex);
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -440,8 +456,11 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1f(U(progD_, "uGlow"), p.glow);
     glUniform1f(U(progD_, "uGlowRadius"), p.glowRadius);
     glUniform1f(U(progD_, "uSparkle"), p.sparkle);
+    glUniform1f(U(progD_, "uSparkleSize"), p.sparkleSize);
     glUniform1f(U(progD_, "uPulse"), p.pulse);
     glUniform1f(U(progD_, "uBpm"), p.pulseBpm);
+    glUniform1i(U(progD_, "uPulseShape"), p.pulseShape);
+    glUniform1f(U(progD_, "uHue"), p.hueShift);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     glBindVertexArray(0);

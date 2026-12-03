@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "imgui_internal.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -50,6 +51,7 @@ void applyTheme(float scale) {
     c[ImGuiCol_PlotHistogram] = accent(0.9f);
     c[ImGuiCol_TextSelectedBg] = accent(0.35f);
     c[ImGuiCol_NavHighlight] = accent();
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
     s.ScaleAllSizes(scale);
     gLabelW = 112.0f * scale;
 }
@@ -132,6 +134,50 @@ bool sliderRowInt(const char* label, int* v, int lo, int hi, int def, const char
     resetHint(tip);
     ImGui::PopID();
     return ch;
+}
+
+bool rangeRow(const char* label, float* lo, float* hi, float vmin, float vmax, float defLo, float defHi, const char* tip) {
+    ImGui::PushID(label);
+    rowLabel(label, *lo != defLo || *hi != defHi);
+    ImGuiStyle& st = ImGui::GetStyle();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFrameHeight();
+    ImGui::InvisibleButton("##range", ImVec2(w, h));
+    bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive(), changed = false;
+    const float grab = st.GrabMinSize, pad = grab * 0.5f + 2;
+    const float x0 = p.x + pad, x1 = p.x + w - pad;
+    auto toX = [&](float v) { return x0 + (v - vmin) / (vmax - vmin) * (x1 - x0); };
+    auto toV = [&](float x) { float t = (x - x0) / (x1 - x0); t = t < 0 ? 0 : (t > 1 ? 1 : t); return vmin + t * (vmax - vmin); };
+    ImGuiStorage* store = ImGui::GetStateStorage();
+    ImGuiID which = ImGui::GetID("which");
+    float mx = ImGui::GetIO().MousePos.x;
+    if (ImGui::IsItemActivated()) store->SetInt(which, std::fabs(mx - toX(*lo)) <= std::fabs(mx - toX(*hi)) ? 0 : 1);
+    const float gap = (vmax - vmin) * 0.02f;
+    if (active) {
+        float v = toV(mx);
+        if (store->GetInt(which) == 0) { float nv = v > *hi - gap ? *hi - gap : v; changed = nv != *lo; *lo = nv; }
+        else { float nv = v < *lo + gap ? *lo + gap : v; changed = nv != *hi; *hi = nv; }
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { *lo = defLo; *hi = defHi; changed = true; }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(active ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), st.FrameRounding);
+    float a = toX(*lo), b = toX(*hi);
+    dl->AddRectFilled(ImVec2(a, p.y + 3), ImVec2(b, p.y + h - 3), ImGui::GetColorU32(accent(0.30f)), st.FrameRounding);
+    const float gxs[2] = {a, b};
+    for (float gx : gxs)
+        dl->AddRectFilled(ImVec2(gx - grab * 0.5f, p.y + 2), ImVec2(gx + grab * 0.5f, p.y + h - 2), ImGui::GetColorU32(accent(active ? 1.0f : 0.85f)), st.GrabRounding);
+    char txt[48];
+    std::snprintf(txt, sizeof txt, "%.2f  -  %.2f", *lo, *hi);
+    ImVec2 ts = ImGui::CalcTextSize(txt);
+    dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), txt);
+    if (hovered && !active && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ImGui::BeginTooltip();
+        if (tip) ImGui::TextUnformatted(tip);
+        ImGui::TextDisabled("Drag either end  |  Right-click to reset");
+        ImGui::EndTooltip();
+    }
+    ImGui::PopID();
+    return changed;
 }
 
 static void toHex(const float c[3], char* out) {

@@ -7,7 +7,7 @@
 namespace sm {
 
 constexpr const char* kAppName = "SMEARMOSH";
-constexpr const char* kAppVersion = "0.2.0";
+constexpr const char* kAppVersion = "0.3.0";
 constexpr const char* kAppAuthor = "ScarzXV";
 
 enum class DitherType : int { Bayer2 = 0, Bayer4, Bayer8, Halftone, Lines, Crosshatch, Noise, Count };
@@ -45,8 +45,10 @@ struct Params {
     float glow = 0.0f;           // 0..2
     float glowRadius = 0.5f;     // 0..1
     float sparkle = 0.0f;        // 0..1
+    float sparkleSize = 0.5f;    // 0..1
     float pulse = 0.0f;          // 0..1
     float pulseBpm = 120.0f;
+    int pulseShape = 0;          // 0 smooth, 1 bouncy, 2 aggressive
     float stutter = 0.0f;        // 0..1 (frame holds, handled by the app)
     float glitch = 0.0f;         // 0..1
     float noise = 0.0f;          // 0..1
@@ -61,7 +63,8 @@ inline void resetEffects(Params& p) {
     p.brightness = d.brightness; p.contrast = d.contrast; p.gamma = d.gamma; p.saturation = d.saturation;
     p.hueShift = d.hueShift; p.lumLo = d.lumLo; p.lumHi = d.lumHi; p.threshold = d.threshold;
     p.blur = d.blur; p.sharpen = d.sharpen; p.glow = d.glow; p.glowRadius = d.glowRadius;
-    p.sparkle = d.sparkle; p.pulse = d.pulse; p.pulseBpm = d.pulseBpm; p.stutter = d.stutter;
+    p.sparkle = d.sparkle; p.sparkleSize = d.sparkleSize; p.pulse = d.pulse; p.pulseBpm = d.pulseBpm;
+    p.pulseShape = d.pulseShape; p.stutter = d.stutter;
     p.glitch = d.glitch; p.noise = d.noise;
 }
 
@@ -71,12 +74,20 @@ inline int cellHeightFromDetail(float detail) {
     return int(32.0f - t * 26.0f + 0.5f);   // 32 .. 6 px
 }
 
-// Beat envelope for "pulse": sharp attack, exponential decay, once per beat.
-inline float pulseEnvelope(float time, float bpm) {
+// Beat envelope for "pulse", once per beat. Must match pulseEnv() in the GLSL.
+//   0 smooth: gentle swell   1 bouncy: decaying bounces   2 aggressive: hard hit, fast decay
+inline const char* pulseShapeName(int i) {
+    static const char* n[] = {"Smooth", "Bouncy", "Aggressive"};
+    return (i >= 0 && i < 3) ? n[i] : "?";
+}
+inline float pulseEnvelope(float time, float bpm, int shape) {
     float ph = time * bpm / 60.0f;
     ph -= std::floor(ph);
-    return std::exp(-ph * 5.0f);
+    if (shape == 0) return 0.5f - 0.5f * std::cos(6.2831853f * ph);
+    if (shape == 1) return std::exp(-ph * 3.0f) * std::fabs(std::cos(ph * 3.14159265f * 2.5f));
+    return std::exp(-ph * 6.0f);
 }
+constexpr float kPulseBrightness = 0.25f;   // how much a full pulse lifts brightness
 
 // An RGBA8 frame, top row first (decoder / stb layout).
 struct Frame {

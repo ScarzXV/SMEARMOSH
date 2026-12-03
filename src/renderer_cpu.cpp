@@ -83,25 +83,26 @@ static void boxBlur(std::vector<float>& px, std::vector<float>& tmp, int w, int 
 
 // Shared colour math (mirrors stage A of the GPU shader).
 static void adjustColor(float* c, const Params& p, float pulseE) {
-    float b = p.brightness + pulseE * 0.35f;
+    float b = p.brightness + pulseE * kPulseBrightness;
     for (int k = 0; k < 3; ++k) c[k] = (c[k] + b - 0.5f) * p.contrast + 0.5f;
     float l = luma(c);
     for (int k = 0; k < 3; ++k) c[k] = l + (c[k] - l) * p.saturation;
-    if (p.hueShift != 0.0f) {
-        float Y = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
-        float I = 0.596f * c[0] - 0.274f * c[1] - 0.322f * c[2];
-        float Q = 0.211f * c[0] - 0.523f * c[1] + 0.312f * c[2];
-        float a = p.hueShift * 3.14159265f / 180.0f, cs = std::cos(a), sn = std::sin(a);
-        float I2 = I * cs - Q * sn, Q2 = I * sn + Q * cs;
-        c[0] = Y + 0.956f * I2 + 0.621f * Q2;
-        c[1] = Y - 0.272f * I2 - 0.647f * Q2;
-        c[2] = Y - 1.106f * I2 + 1.703f * Q2;
-    }
     float range = std::max(0.01f, p.lumHi - p.lumLo);
     for (int k = 0; k < 3; ++k) {
         c[k] = std::pow(clamp01(c[k]), 1.0f / std::max(0.05f, p.gamma));
         c[k] = clamp01((c[k] - p.lumLo) / range);
     }
+}
+
+static void hueRotate(float* c, float deg) {
+    float Y = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+    float I = 0.596f * c[0] - 0.274f * c[1] - 0.322f * c[2];
+    float Q = 0.211f * c[0] - 0.523f * c[1] + 0.312f * c[2];
+    float a = deg * 3.14159265f / 180.0f, cs = std::cos(a), sn = std::sin(a);
+    float I2 = I * cs - Q * sn, Q2 = I * sn + Q * cs;
+    c[0] = clamp01(Y + 0.956f * I2 + 0.621f * Q2);
+    c[1] = clamp01(Y - 0.272f * I2 - 0.647f * Q2);
+    c[2] = clamp01(Y - 1.106f * I2 + 1.703f * Q2);
 }
 
 void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
@@ -118,7 +119,8 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
     }
     // (glow + sparkle run in post() on the finished art)
     const int W = src_.w, H = src_.h;
-    const float pulseE = p.pulse * pulseEnvelope(p.time, p.pulseBpm);
+    const float pulseE = p.pulse * pulseEnvelope(p.time, p.pulseBpm, p.pulseShape);
+    mask_.assign(size_t(w_) * h_, 0.0f);
     const uint32_t tick = uint32_t(std::max(0.0f, p.time) * 12.0f);
 
     // ---- stage A ----
@@ -183,6 +185,7 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
                 if (!inside(x, y)) { put(size_t(y) * w_ + x, p.bg); continue; }
                 toUv(x + 0.5f, y + 0.5f, uv);
                 sample(b_.px, W, H, uv[0], uv[1], c);
+                mask_[size_t(y) * w_ + x] = luma(c);
                 put(size_t(y) * w_ + x, c);
             }
         post(p, pulseE);
@@ -231,6 +234,7 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
             float out[3] = {p.bg[0], p.bg[1], p.bg[2]};
             if (!inside(x, y)) { put(size_t(y) * w_ + x, out); continue; }
             const int qx = x - int(ox), qy = y - int(oy);
+            float& m = mask_[size_t(y) * w_ + x];
             if (p.ditherOn) {
                 int dx = qx / ds, dy = qy / ds;
                 const float* c = &dotCol[(size_t(std::min(dy, dRows - 1)) * dCols + std::min(dx, dCols - 1)) * 3];
@@ -242,6 +246,7 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
                 float a = std::min(float(levels - 1), f + (vlev - f > t ? 1.0f : 0.0f)) / (levels - 1);
                 const float* ink = p.ditherColor ? c : p.ditherInk;
                 for (int k = 0; k < 3; ++k) out[k] = p.bg[k] + (ink[k] - p.bg[k]) * a;
+                m = std::max(m, l);
             }
             if (p.asciiOn && glyphs.count > 0) {
                 int cx = qx / cellW, cy = qy / cellH;
@@ -255,6 +260,7 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
                 float cov = glyphs.at(gi, gx, gy) / 255.0f;
                 const float* ink = p.asciiColor ? c : p.asciiInk;
                 for (int k = 0; k < 3; ++k) out[k] += (ink[k] - out[k]) * cov;
+                m = std::max(m, l);
             }
             put(size_t(y) * w_ + x, out);
         }
@@ -262,55 +268,61 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
     post(p, pulseE);
 }
 
-// Post: neon glow (screen blend of a blurred copy) + sparkles on the finished art.
+// Post: glow kept on the subject, sparkles, then hue shift over everything.
 void CpuRenderer::post(const Params& p, float pulseE) {
     const float glowAmt = p.glow * (1.0f + pulseE);
     uint8_t* o = out_.data();
+    const bool hue = p.hueShift != 0.0f;
     if (glowAmt > 0) {
         int gw = std::max(1, w_ / 4), gh = std::max(1, h_ / 4);
         glow_.w = gw; glow_.h = gh;
         glow_.px.assign(size_t(gw) * gh * 3, 0);
+        maskLo_.px.assign(size_t(gw) * gh * 3, 0);
         for (int y = 0; y < gh; ++y)
             for (int x = 0; x < gw; ++x) {
-                float acc[3] = {0, 0, 0};
+                float acc[3] = {0, 0, 0}, ma = 0;
                 for (int j = 0; j < 4; ++j)
                     for (int i = 0; i < 4; ++i) {
-                        const uint8_t* s = &o[(size_t(std::min(h_ - 1, y * 4 + j)) * w_ + std::min(w_ - 1, x * 4 + i)) * 4];
+                        size_t idx = size_t(std::min(h_ - 1, y * 4 + j)) * w_ + std::min(w_ - 1, x * 4 + i);
+                        const uint8_t* s = &o[idx * 4];
                         acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2];
+                        ma += mask_[idx];
                     }
                 float* d = &glow_.px[(size_t(y) * gw + x) * 3];
                 d[0] = acc[0] / 4080.0f; d[1] = acc[1] / 4080.0f; d[2] = acc[2] / 4080.0f;
+                maskLo_.px[(size_t(y) * gw + x) * 3] = ma / 16.0f;
             }
         int r = 1 + int(p.glowRadius * 6.0f);
         boxBlur(glow_.px, tmp_.px, gw, gh, r);
         boxBlur(glow_.px, tmp_.px, gw, gh, r);
+        boxBlur(maskLo_.px, tmp_.px, gw, gh, std::max(1, r / 2));
+        auto smooth = [](float e0, float e1, float v) { float t = clamp01((v - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
         for (int y = 0; y < h_; ++y)
             for (int x = 0; x < w_; ++x) {
-                float g[3];
+                float g[3], mm[3];
                 sample(glow_.px, gw, gh, (x + 0.5f) / w_, (y + 0.5f) / h_, g);
+                sample(maskLo_.px, gw, gh, (x + 0.5f) / w_, (y + 0.5f) / h_, mm);
+                float m = smooth(0.10f, 0.45f, mm[0]);
                 uint8_t* d = &o[(size_t(y) * w_ + x) * 4];
                 for (int k = 0; k < 3; ++k) {
-                    float gv = clamp01(std::max(0.0f, g[k] - 0.03f) * glowAmt * 3.0f);
+                    float gv = clamp01(std::max(0.0f, g[k] - 0.10f) / 0.9f * glowAmt * 2.5f * m);
                     float c = d[k] / 255.0f;
                     d[k] = uint8_t(clamp01(1.0f - (1.0f - c) * (1.0f - gv)) * 255.0f + 0.5f);
                 }
             }
     }
     if (p.sparkle > 0) {
-        const int blk = std::max(8, h_ / 40);
+        const int blk = std::max(4, int(h_ / 40.0f * (0.35f + p.sparkleSize * 1.65f)));
         const uint32_t stick = uint32_t(std::max(0.0f, p.time) * 10.0f);
         for (int by = 0; by < h_ / blk; ++by)
             for (int bx = 0; bx < w_ / blk; ++bx) {
                 if (hash3(bx, by, stick + 77) >= p.sparkle * 0.06f) continue;
                 int cx = bx * blk + blk / 2, cy = by * blk + blk / 2;
-                // average brightness of the block
                 float acc = 0;
+                int n = 0;
                 for (int j = 0; j < blk; j += 2)
-                    for (int i = 0; i < blk; i += 2) {
-                        const uint8_t* s = &o[(size_t(by * blk + j) * w_ + bx * blk + i) * 4];
-                        acc += (0.2126f * s[0] + 0.7152f * s[1] + 0.0722f * s[2]) / 255.0f;
-                    }
-                if (acc / ((blk / 2) * (blk / 2)) < 0.18f) continue;
+                    for (int i = 0; i < blk; i += 2, ++n) acc += mask_[size_t(by * blk + j) * w_ + bx * blk + i];
+                if (acc / std::max(1, n) < 0.45f) continue;   // only on bright subject
                 float amp = 0.6f + 0.4f * hash3(bx, by, stick + 9);
                 int R = blk * 2;
                 for (int dy = -R; dy <= R; ++dy)
@@ -323,6 +335,14 @@ void CpuRenderer::post(const Params& p, float pulseE) {
                         for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::min(255.0f, d[k] + sp * 255.0f));
                     }
             }
+    }
+    if (hue) {
+        for (size_t i = 0; i < size_t(w_) * h_; ++i) {
+            uint8_t* d = &o[i * 4];
+            float c[3] = {d[0] / 255.0f, d[1] / 255.0f, d[2] / 255.0f};
+            hueRotate(c, p.hueShift);
+            d[0] = uint8_t(c[0] * 255.0f + 0.5f); d[1] = uint8_t(c[1] * 255.0f + 0.5f); d[2] = uint8_t(c[2] * 255.0f + 0.5f);
+        }
     }
 }
 

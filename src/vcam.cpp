@@ -92,18 +92,17 @@ private:
 };
 
 std::unique_ptr<VirtualCam> createVirtualCam() { return std::make_unique<V4l2Cam>(); }
+VcamSetup vcamSetupState(std::string*) { return VcamSetup::NotNeeded; }
+bool vcamInstall(std::string& err) { err = "Not needed on Linux"; return false; }
+bool vcamUninstall(std::string& err) { err = "Not needed on Linux"; return false; }
+int vcamHandleCommandLine(int, char**) { return -1; }
 
-#else
+#elif !defined(_WIN32)   // Windows lives in vcam_win.cpp
 
 class UnsupportedCam : public VirtualCam {
 public:
-    bool start(int, int, int, const std::string& camName, std::string& err) override {
-#if defined(_WIN32)
-        err = "The Windows virtual camera isn't built yet. It will appear in OBS / Discord as '" + camName +
-              "' (Media Foundation, Windows 11 22H2+).";
-#else
+    bool start(int, int, int, const std::string&, std::string& err) override {
         err = "macOS virtual camera isn't built yet (planned: CoreMediaIO camera extension).";
-#endif
         return false;
     }
     void send(const uint8_t*) override {}
@@ -113,6 +112,10 @@ public:
 };
 
 std::unique_ptr<VirtualCam> createVirtualCam() { return std::make_unique<UnsupportedCam>(); }
+VcamSetup vcamSetupState(std::string*) { return VcamSetup::Unsupported; }
+bool vcamInstall(std::string& err) { err = "Not available on this OS yet"; return false; }
+bool vcamUninstall(std::string& err) { err = "Not available on this OS yet"; return false; }
+int vcamHandleCommandLine(int, char**) { return -1; }
 
 #endif
 

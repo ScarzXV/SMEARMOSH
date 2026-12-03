@@ -215,6 +215,7 @@ void Settings::load() {
         else if (k == "vsync") vsync = v == "1";
         else if (k == "force_cpu") forceCpu = v == "1";
         else if (k == "record_fps") recordFps = std::atoi(v.c_str()) == 60 ? 60 : 30;
+        else if (k == "clip_buffer") clipBuffer = v == "1";
     }
 }
 
@@ -225,7 +226,8 @@ void Settings::save() const {
       << "vcam_name=" << vcamName << "\n"
       << "vsync=" << (vsync ? 1 : 0) << "\n"
       << "force_cpu=" << (forceCpu ? 1 : 0) << "\n"
-      << "record_fps=" << recordFps << "\n";
+      << "record_fps=" << recordFps << "\n"
+      << "clip_buffer=" << (clipBuffer ? 1 : 0) << "\n";
 }
 
 }  // namespace sm
