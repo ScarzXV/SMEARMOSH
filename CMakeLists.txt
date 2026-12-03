@@ -1,0 +1,91 @@
+cmake_minimum_required(VERSION 3.21)
+project(SMEARMOSH VERSION 0.2.0 LANGUAGES C CXX)
+if(WIN32)
+  enable_language(RC)
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+include(FetchContent)
+
+# ---- GLFW ------------------------------------------------------------------
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(glfw)
+
+# ---- Dear ImGui -------------------------------------------------------------
+FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.5 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(imgui)
+add_library(imgui_core STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+target_include_directories(imgui_core PUBLIC ${imgui_SOURCE_DIR})
+add_library(imgui STATIC
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(imgui PUBLIC imgui_core glfw)
+
+# ---- glad (pre-generated GL 3.3 core) ---------------------------------------
+add_library(glad STATIC third_party/glad/src/gl.c)
+target_include_directories(glad PUBLIC third_party/glad/include)
+
+# ---- FFmpeg: pkg-config (MSYS2 / Linux / macOS) or vcpkg --------------------
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavdevice libswscale libavutil)
+endif()
+if(NOT FFMPEG_FOUND)
+  find_package(FFMPEG REQUIRED)  # vcpkg: ffmpeg[avcodec,avformat,avdevice,swscale]
+endif()
+
+# ---- shared core (renderers, glyphs, font) ------------------------------------
+add_library(smearmosh_core STATIC
+  src/renderer_cpu.cpp src/glyphs.cpp src/embedded_assets.c)
+target_include_directories(smearmosh_core PUBLIC src third_party)
+target_link_libraries(smearmosh_core PUBLIC imgui_core)
+
+# ---- SMEARMOSH --------------------------------------------------------------
+set(APP_SOURCES
+  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp
+  src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
+if(WIN32)
+  list(APPEND APP_SOURCES assets/smearmosh.rc)
+endif()
+add_executable(smearmosh ${APP_SOURCES})
+target_link_libraries(smearmosh PRIVATE smearmosh_core glfw glad imgui)
+if(TARGET PkgConfig::FFMPEG)
+  target_link_libraries(smearmosh PRIVATE PkgConfig::FFMPEG)
+else()
+  target_include_directories(smearmosh PRIVATE ${FFMPEG_INCLUDE_DIRS})
+  target_link_libraries(smearmosh PRIVATE ${FFMPEG_LIBRARIES})
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(smearmosh PRIVATE Threads::Threads)
+
+if(WIN32)
+  target_link_libraries(smearmosh PRIVATE ole32 uuid shell32 comdlg32)
+  set_target_properties(smearmosh PROPERTIES WIN32_EXECUTABLE TRUE)   # no console window
+  if(MSVC)
+    target_link_options(smearmosh PRIVATE /ENTRY:mainCRTStartup)
+  endif()
+endif()
+if(MSVC)
+  target_compile_options(smearmosh PRIVATE /W3 /O2 /utf-8)
+  target_compile_options(smearmosh_core PRIVATE /utf-8)
+else()
+  target_compile_options(smearmosh PRIVATE -Wall -Wextra -O2)
+endif()
+if(APPLE)
+  target_link_libraries(smearmosh PRIVATE "-framework OpenGL")
+endif()
+
+# Headless CPU-renderer self test (no window / GPU needed)
+add_executable(smearmosh_cputest tests/cpu_test.cpp)
+target_link_libraries(smearmosh_cputest PRIVATE smearmosh_core)
