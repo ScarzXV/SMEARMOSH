@@ -1,4 +1,4 @@
-# SMEARMOSH v0.3.0
+# SMEARMOSH v1.0.0
 Live ASCII / dither art from photos, videos and cameras. Developed by **ScarzXV**.
 C++17 · OpenGL 3.3 (GLFW + GLAD + Dear ImGui) · FFmpeg · CPU fallback.
 
@@ -9,6 +9,12 @@ Quick rebuild after small changes: `cd /c/Users/andre/source/smearmosh && cmake 
 
 Undo to a previous version: `git log --oneline` then `git checkout <id> -- .` and rebuild.
 
+## Release build (for scarz.cc)
+    bash /c/Users/andre/source/smearmosh/package_release.sh
+Builds against an **LGPL** FFmpeg (downloaded once into `third_party/ffmpeg-lgpl`) instead of MSYS2's
+GPL one, and writes `dist/SMEARMOSH-v<ver>-win64.zip` + `dist/SHA256SUMS.txt`.
+`dist/symbols/*.map` turns a user's `crash.log` back into function names - keep it, don't ship it.
+
 ## Using it
 - **Open file...** (Ctrl+O) or drag & drop. **Camera** uses the input camera picked in Settings.
 - **STYLE**: ASCII and Dither are independent switches (both on = ASCII over dither, both off = effects only).
@@ -17,6 +23,8 @@ Undo to a previous version: `git log --oneline` then `git checkout <id> -- .` an
   sharpen, glow, glow radius, sparkle, pulse (BPM), stutter, glitch, noise. Right-click any slider to reset.
 - **OUTPUT**: resolution, aspect, fit/fill, virtual camera, record preview, export.
 - **SETTINGS**: export folder, input camera, virtual camera name, VSync, CPU renderer.
+- **Timeline** (bottom, click the TIMELINE tab to hide): play/pause, frame step, start/end, scrub,
+  loop, and In/Out points that set the export range.
 - Preview: drag to move, wheel or bottom-right slider to zoom, double-click / F to fit. Space pauses video.
 - Save PNG (Ctrl+S), Record (Ctrl+R), Clip (Ctrl+K) and Export write to the export folder.
 - **Clip**: the app keeps the last 2 minutes of the preview (encoded, ~100 MB RAM at 720p).
@@ -35,7 +43,7 @@ After rebuilding, use **Reinstall** so the new DLL is copied over. Windows 10 ha
 GPU: four fragment-shader passes (`renderer_gpu.cpp`). CPU: same stages (`renderer_cpu.cpp`).
 
 ## Not yet
-- macOS virtual camera.
+- macOS build / virtual camera.
 - Audio in exports and clips.
 
 ## Credits

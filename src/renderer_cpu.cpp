@@ -254,10 +254,14 @@ void CpuRenderer::render(const Params& p, const GlyphSet& glyphs) {
                 const float* c = &cellCol[(size_t(std::min(cy, cRows - 1)) * cCols + std::min(cx, cCols - 1)) * 3];
                 float l = luma(c);
                 if (p.invert) l = 1.0f - l;
-                int gi = std::min(glyphs.count - 1, int(l * glyphs.count));
-                int gx = std::min(glyphs.cellW - 1, lx * glyphs.cellW / cellW);
-                int gy = std::min(glyphs.cellH - 1, (cellH - 1 - ly) * glyphs.cellH / cellH);
-                float cov = glyphs.at(gi, gx, gy) / 255.0f;
+                float lr = (l - p.asciiBlack) / std::max(0.001f, 1.0f - p.asciiBlack);   // black stays empty
+                float cov = 0.0f;
+                if (lr > 0.0f) {
+                    int gi = std::min(glyphs.count - 1, int(lr * glyphs.count));
+                    int gx = std::min(glyphs.cellW - 1, lx * glyphs.cellW / cellW);
+                    int gy = std::min(glyphs.cellH - 1, (cellH - 1 - ly) * glyphs.cellH / cellH);
+                    cov = glyphs.at(gi, gx, gy) / 255.0f;
+                }
                 const float* ink = p.asciiColor ? c : p.asciiInk;
                 for (int k = 0; k < 3; ++k) out[k] += (ink[k] - out[k]) * cov;
                 m = std::max(m, l);

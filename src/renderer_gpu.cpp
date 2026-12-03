@@ -99,6 +99,7 @@ uniform sampler2D uGlyphs;
 uniform vec2 uOut, uSrcSize, uBSize;
 uniform int uFill, uAscii, uDither, uInvert;
 uniform int uCellH, uCellW, uGlyphCount, uGlyphCellW;
+uniform float uAsciiBlack;
 uniform int uAsciiColor, uDitherColor, uDitherType, uDitherScale, uLevels;
 uniform vec3 uAsciiInk, uDitherInk, uBg;
 
@@ -174,11 +175,15 @@ void main() {
         vec3 c = textureLod(uB, TO_UV(ctr), max(0.0, log2(float(max(uCellW, uCellH)) * srcPerOut))).rgb;
         float l = luma(c);
         if (uInvert == 1) l = 1.0 - l;
-        int gi = min(uGlyphCount - 1, int(l * float(uGlyphCount)));
-        float gw = float(uGlyphCellW);
-        float gx = clamp((float(local.x) + 0.5) / float(uCellW) * gw, 0.5, gw - 0.5);
-        float gy = 1.0 - (float(local.y) + 0.5) / float(uCellH);
-        float cov = texture(uGlyphs, vec2((float(gi) * gw + gx) / (gw * float(uGlyphCount)), gy)).r;
+        float lr = (l - uAsciiBlack) / max(0.001, 1.0 - uAsciiBlack);   // black stays empty
+        float cov = 0.0;
+        if (lr > 0.0) {
+            int gi = min(uGlyphCount - 1, int(lr * float(uGlyphCount)));
+            float gw = float(uGlyphCellW);
+            float gx = clamp((float(local.x) + 0.5) / float(uCellW) * gw, 0.5, gw - 0.5);
+            float gy = 1.0 - (float(local.y) + 0.5) / float(uCellH);
+            cov = texture(uGlyphs, vec2((float(gi) * gw + gx) / (gw * float(uGlyphCount)), gy)).r;
+        }
         vec3 ink = (uAsciiColor == 1) ? c : uAsciiInk;
         outc = mix(outc, ink, cov);
         mask = max(mask, l);
@@ -433,6 +438,7 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1i(U(progC_, "uCellW"), cellW);
     glUniform1i(U(progC_, "uGlyphCount"), g.count);
     glUniform1i(U(progC_, "uGlyphCellW"), g.cellW);
+    glUniform1f(U(progC_, "uAsciiBlack"), p.asciiBlack);
     glUniform1i(U(progC_, "uAsciiColor"), p.asciiColor);
     glUniform1i(U(progC_, "uDitherColor"), p.ditherColor);
     glUniform1i(U(progC_, "uDitherType"), p.ditherType);

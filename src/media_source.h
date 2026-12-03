@@ -25,7 +25,13 @@ public:
     double fps() const { return fps_; }
     double duration() const { return duration_; }
     bool paused() const { return paused_; }
-    void setPaused(bool p) { paused_ = p; }
+    void setPaused(bool p);
+    // Timeline (videos): position in seconds from the start of the file.
+    double position() const { return pos_; }
+    void seek(double seconds);
+    void step(int frames);          // +1 / -1 while paused
+    bool loop() const { return loop_; }
+    void setLoop(bool l) { loop_ = l; }
     // True if a new frame was copied into `out`.
     bool poll(Frame& out);
     std::string lastError();
@@ -38,7 +44,10 @@ private:
     bool imageSent_ = false;
     std::unique_ptr<Decoder> dec_;
     std::thread thread_;
-    std::atomic<bool> quit_{false}, paused_{false};
+    std::atomic<bool> quit_{false}, paused_{false}, loop_{true}, atEnd_{false};
+    std::atomic<double> pos_{0.0};
+    double seekReq_ = -1.0;   // guarded by mu_
+    int stepReq_ = 0;
     std::mutex mu_;
     Frame latest_;
     bool fresh_ = false;

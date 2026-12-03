@@ -7,7 +7,8 @@
 namespace sm {
 
 constexpr const char* kAppName = "SMEARMOSH";
-constexpr const char* kAppVersion = "0.3.0";
+constexpr const char* kAppVersion = "1.0.0";
+constexpr const char* kAppWebsite = "https://scarz.cc";
 constexpr const char* kAppAuthor = "ScarzXV";
 
 enum class DitherType : int { Bayer2 = 0, Bayer4, Bayer8, Halftone, Lines, Crosshatch, Noise, Count };
@@ -23,6 +24,7 @@ struct Params {
     bool asciiOn = true;
     bool ditherOn = false;
     float detail = 0.6f;         // ASCII: 0 = big cells, 1 = finest
+    float asciiBlack = 0.12f;    // ASCII: darker than this stays empty (no characters on black)
     int asciiColor = 0;          // 0 mono, 1 source color
     float asciiInk[3] = {0.94f, 0.71f, 1.0f};
     int ditherType = int(DitherType::Bayer8);

@@ -24,10 +24,13 @@ public:
     // Next frame; returns false at end of stream / error. pts in seconds.
     bool read(Frame& out, double& pts);
     bool rewind();
+    // Seek so the next frame shown is at `t` seconds from the start (frame-accurate).
+    bool seekTo(double t, Frame& out, double& pts);
+    double startTime() const;   // pts of the first frame, seconds
     double fps() const;
     double duration() const;   // seconds, 0 if unknown
-private:
     struct Impl;
+private:
     std::unique_ptr<Impl> d_;
 };
 

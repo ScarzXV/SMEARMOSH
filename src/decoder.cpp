@@ -8,9 +8,55 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dshow.h>
+#endif
+
 namespace sm {
 
 static const int kMaxDecodeLong = 1920;
+
+#if defined(_WIN32)
+// Lists DirectShow cameras by reading only their names from the registry-backed property bag.
+// FFmpeg's own listing instantiates every camera driver to query formats; some drivers
+// (virtual cams, effect cams) crash or hang when loaded that way, which took the app down.
+static std::vector<CameraInfo> listDshowCameras() {
+    std::vector<CameraInfo> out;
+    HRESULT ci = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ICreateDevEnum* de = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER, IID_ICreateDevEnum, (void**)&de))) {
+        IEnumMoniker* em = nullptr;
+        if (de->CreateClassEnumerator(CLSID_VideoInputDeviceCategory, &em, 0) == S_OK && em) {
+            IMoniker* m = nullptr;
+            while (em->Next(1, &m, nullptr) == S_OK) {
+                IPropertyBag* bag = nullptr;
+                std::string name;
+                if (SUCCEEDED(m->BindToStorage(nullptr, nullptr, IID_IPropertyBag, (void**)&bag))) {
+                    VARIANT v;
+                    VariantInit(&v);
+                    if (SUCCEEDED(bag->Read(L"FriendlyName", &v, nullptr)) && v.vt == VT_BSTR && v.bstrVal) {
+                        int n = WideCharToMultiByte(CP_UTF8, 0, v.bstrVal, -1, nullptr, 0, nullptr, nullptr);
+                        name.assign(n > 0 ? n - 1 : 0, 0);
+                        if (n > 1) WideCharToMultiByte(CP_UTF8, 0, v.bstrVal, -1, &name[0], n, nullptr, nullptr);
+                    }
+                    VariantClear(&v);
+                    bag->Release();
+                }
+                m->Release();
+                if (!name.empty()) out.push_back(CameraInfo{"video=" + name, name});
+            }
+            em->Release();
+        }
+        de->Release();
+    }
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return out;
+}
+#endif
 
 static void ensureDevices() {
     static bool done = false;
@@ -28,6 +74,9 @@ static const char* cameraFormatName() {
 }
 
 std::vector<CameraInfo> listCameras() {
+#if defined(_WIN32)
+    return listDshowCameras();
+#endif
     ensureDevices();
     std::vector<CameraInfo> out;
     const AVInputFormat* fmt = av_find_input_format(cameraFormatName());
@@ -56,7 +105,7 @@ std::vector<CameraInfo> listCameras() {
     return out;
 }
 
-struct Decoder::Impl {
+struct Decoder::Impl {  // (public so the static helpers can use it)
     AVFormatContext* fmt = nullptr;
     AVCodecContext* dec = nullptr;
     SwsContext* sws = nullptr;
@@ -154,18 +203,15 @@ bool Decoder::openCamera(const CameraInfo& cam, std::string& err) {
     return true;
 }
 
-bool Decoder::read(Frame& out, double& pts) {
-    Impl& d = *d_;
-    if (!d.dec) return false;
+// Receives the next decoded frame into d.frame (caller converts or unrefs). pts in seconds.
+static bool receiveFrame(Decoder::Impl& d, double& pts) {
     while (true) {
         int r = avcodec_receive_frame(d.dec, d.frame);
         if (r == 0) {
             int64_t ts = d.frame->best_effort_timestamp;
             d.lastPts = (ts == AV_NOPTS_VALUE) ? d.lastPts + 1.0 / d.fps : ts * d.timeBase;
             pts = d.lastPts;
-            bool ok = d.convert(out);
-            av_frame_unref(d.frame);
-            return ok;
+            return true;
         }
         if (r != AVERROR(EAGAIN)) return false;   // EOF or error
         if (d.eofSent) return false;
@@ -181,6 +227,55 @@ bool Decoder::read(Frame& out, double& pts) {
             av_packet_unref(d.pkt);
         }
     }
+}
+
+bool Decoder::read(Frame& out, double& pts) {
+    Impl& d = *d_;
+    if (!d.dec) return false;
+    if (!receiveFrame(d, pts)) return false;
+    bool ok = d.convert(out);
+    av_frame_unref(d.frame);
+    return ok;
+}
+
+double Decoder::startTime() const {
+    if (!d_->fmt || d_->stream < 0) return 0;
+    AVStream* st = d_->fmt->streams[d_->stream];
+    return st->start_time != AV_NOPTS_VALUE ? st->start_time * d_->timeBase : 0.0;
+}
+
+bool Decoder::seekTo(double t, Frame& out, double& pts) {
+    Impl& d = *d_;
+    if (!d.fmt || !d.dec) return false;
+    const double start = startTime();
+    if (t < 0) t = 0;
+    int64_t ts = int64_t((start + t) / d.timeBase);
+    if (av_seek_frame(d.fmt, d.stream, ts, AVSEEK_FLAG_BACKWARD) < 0) return false;
+    avcodec_flush_buffers(d.dec);
+    d.eofSent = false;
+    d.lastPts = start + t;
+    const double target = start + t - 0.5 / d.fps;
+    AVFrame* keep = av_frame_alloc();
+    double keepPts = 0, p = 0;
+    bool have = false, hit = false;
+    // decode forward from the keyframe without converting, until the wanted frame
+    for (int i = 0; i < 4000 && receiveFrame(d, p); ++i) {
+        av_frame_unref(keep);
+        av_frame_move_ref(keep, d.frame);
+        keepPts = p;
+        have = true;
+        if (p >= target) { hit = true; break; }
+    }
+    bool ok = false;
+    if (have) {
+        av_frame_move_ref(d.frame, keep);
+        ok = d.convert(out);
+        av_frame_unref(d.frame);
+        pts = keepPts;
+    }
+    av_frame_free(&keep);
+    if (!hit) d.eofSent = true;   // ran into the end: next read() reports EOF
+    return ok;
 }
 
 bool Decoder::rewind() {

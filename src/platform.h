@@ -12,6 +12,14 @@ std::string configDir();          // per-user settings folder (created)
 std::string defaultExportDir();   // Videos/SMEARMOSH
 bool ensureDir(const std::string& path);
 std::string joinPath(const std::string& a, const std::string& b);
+void openUrl(const std::string& url);
+std::string exeDirPath();   // folder containing the running executable
+
+// Crash reporting: writes crash.log (exception, module+offset stack, last stage) next to settings.
+void installCrashHandler();
+void setStage(const char* stage);           // breadcrumb: what the app was doing
+std::string takePreviousCrashNote();        // non-empty once if the last run crashed
+
 std::string timestampName(const char* prefix, const char* ext);   // SMEARMOSH_20261203_115501.png
 
 struct Settings {
@@ -21,7 +29,8 @@ struct Settings {
     bool vsync = true;
     bool forceCpu = false;
     int recordFps = 30;
-    bool clipBuffer = true;   // keep the last 2 minutes ready for Clip
+    bool clipBuffer = true;
+    bool showTimeline = true;   // keep the last 2 minutes ready for Clip
     void load();
     void save() const;
 };

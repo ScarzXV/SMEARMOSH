@@ -2,6 +2,7 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "stb_image.h"
@@ -16,6 +17,7 @@
 #include "common.h"
 #include "decoder.h"
 #include "encoder.h"
+#include "gif.h"
 #include "glyphs.h"
 #include "image_io.h"
 #include "media_source.h"
@@ -73,6 +75,7 @@ struct App {
     Frame frame;          // latest live frame (kept for re-upload / export)
     std::vector<CameraInfo> cams;
     int camIdx = -1;
+    bool camsListed = false;
 
     // output framing
     int resIdx = 2, aspectIdx = 0;
@@ -109,18 +112,26 @@ struct App {
     std::string vcamStateText;
 
     struct ExportJob {
-        bool active = false, isVideo = false;
+        bool active = false, isVideo = false, gif = false, wasPaused = false;
         Decoder dec;
         Encoder enc;
+        GifWriter gifw;
         int done = 0, total = 0, fps = 30;
         std::string path;
-        Frame last;
-        double t = 0;
+        Frame last, first;
+        bool haveFirst = false;
+        double t = 0, start0 = 0, endAt = -1;
         int hold = 0;
         uint32_t rng = 777;
     } exp;
-    int imageExportMode = 0;   // 0 PNG, 1 MP4 loop
+    int exportFormat = 0;      // video: 0 MP4, 1 GIF.  photo: 0 PNG, 1 MP4 loop, 2 GIF loop
     float imageExportSeconds = 5.0f;
+    int gifFpsIdx = 1, gifWidthIdx = 2;   // 15 fps, 640 px
+
+    // timeline
+    double inPt = -1, outPt = -1;   // seconds, -1 = not set
+    bool scrubbing = false;
+    double scrubT = 0;
 
     // ui state
     int forceTab = -1;
@@ -241,6 +252,7 @@ struct App {
         std::string err;
         if (media.openFile(p, err)) {
             frame = Frame();
+            inPt = outPt = -1;
             notify("Opened " + media.name());
             zoom = 1; pan = ImVec2(0, 0);
         } else notify("Could not open: " + err, 6);
@@ -250,7 +262,9 @@ struct App {
         if (!p.empty()) openPath(p);
     }
     void refreshCameras() {
+        setStage("listing cameras");
         cams = listCameras();
+        setStage("ui");
         camIdx = -1;
         for (int i = 0; i < int(cams.size()); ++i)
             if (cams[i].label == settings.cameraLabel) camIdx = i;
@@ -258,7 +272,7 @@ struct App {
     }
     void startCamera() {
         if (exp.active) return;
-        if (cams.empty()) refreshCameras();
+        if (!camsListed) { refreshCameras(); camsListed = true; }
         if (camIdx < 0 || camIdx >= int(cams.size())) {
             notify("No camera found. Pick one in Settings.", 5);
             forceTab = 3;
@@ -294,11 +308,16 @@ struct App {
         } else notify("Record failed: " + err, 6);
     }
 
+    bool exportIsGif() const {
+        return media.kind() == SourceKind::Video ? exportFormat == 1 : exportFormat == 2;
+    }
+
     void startExport() {
         if (exp.active || media.kind() == SourceKind::None) return;
         if (rec.isOpen()) { notify("Stop recording before exporting."); return; }
-        if (media.kind() == SourceKind::Camera) { notify("Camera input: use Record instead."); return; }
-        if (media.kind() == SourceKind::Image && imageExportMode == 0) {
+        if (media.kind() == SourceKind::Camera) { notify("Camera input: use Record or Clip instead."); return; }
+        const bool image = media.kind() == SourceKind::Image;
+        if (image && exportFormat == 0) {
             Params keep = params;
             params.time = 0;
             renderNow();
@@ -310,33 +329,52 @@ struct App {
             return;
         }
         std::string err;
-        exp.isVideo = media.kind() == SourceKind::Video;
+        exp.isVideo = !image;
+        exp.gif = exportIsGif();
+        exp.haveFirst = false;
+        exp.endAt = -1;
         if (exp.isVideo) {
             if (!exp.dec.openFile(media.path(), err)) { notify("Export: " + err, 6); return; }
             exp.fps = std::max(1, std::min(120, int(exp.dec.fps() + 0.5)));
-            exp.total = exp.dec.duration() > 0 ? int(exp.dec.duration() * exp.fps) : 0;
+            exp.start0 = exp.dec.startTime();
+            double from = inPt > 0 ? inPt : 0.0;
+            double to = outPt > 0 ? outPt : exp.dec.duration();
+            if (outPt > 0) exp.endAt = outPt;
+            exp.total = to > from ? int((to - from) * exp.fps) : 0;
+            if (from > 0) {
+                double p = 0;
+                exp.haveFirst = exp.dec.seekTo(from, exp.first, p);
+                exp.t = p - exp.start0;
+            }
+            exp.wasPaused = media.paused();
             media.setPaused(true);
         } else {
             exp.fps = 30;
             exp.total = int(imageExportSeconds * exp.fps);
             exp.last = frame;
         }
-        exp.path = joinPath(exportDir(), timestampName("SMEARMOSH_export", "mp4"));
-        if (!exp.enc.open(exp.path, outW, outH, exp.fps, err)) {
+        static const int kGifFps[] = {10, 15, 20, 25};
+        static const int kGifW[] = {320, 480, 640, 0};
+        exp.path = joinPath(exportDir(), timestampName("SMEARMOSH_export", exp.gif ? "gif" : "mp4"));
+        bool ok = exp.gif ? exp.gifw.open(exp.path, outW, outH, exp.fps, std::min(exp.fps, kGifFps[gifFpsIdx]), kGifW[gifWidthIdx], err)
+                          : exp.enc.open(exp.path, outW, outH, exp.fps, err);
+        if (!ok) {
             exp.dec.close();
-            media.setPaused(false);
+            if (exp.isVideo) media.setPaused(exp.wasPaused);
             notify("Export: " + err, 6);
             return;
         }
-        exp.done = 0; exp.t = 0; exp.hold = 0; exp.rng = 777;
+        exp.done = 0; exp.hold = 0; exp.rng = 777;
+        if (!exp.isVideo) exp.t = 0;
         exp.active = true;
     }
 
     void finishExport(bool cancelled) {
         exp.enc.close();
+        exp.gifw.close();
         exp.dec.close();
         exp.active = false;
-        media.setPaused(false);
+        if (exp.isVideo) media.setPaused(exp.wasPaused);
         if (!frame.empty()) uploadFrame(frame);
         notify(cancelled ? "Export cancelled" : "Exported " + exp.path, 7);
     }
@@ -347,8 +385,6 @@ struct App {
         Params live = params;
         while (exp.active && glfwGetTime() < budget) {
             if (exp.isVideo) {
-                Frame f;
-                double pts = 0;
                 bool holding = false;
                 if (params.stutter > 0) {
                     if (exp.hold > 0) { exp.hold--; holding = true; }
@@ -358,8 +394,15 @@ struct App {
                             exp.hold = 1 + int(((exp.rng >> 4) & 255) / 255.0f * params.stutter * 8);
                     }
                 }
-                if (!exp.dec.read(f, pts)) { params = live; finishExport(false); return; }
-                if (!holding) { exp.last = std::move(f); exp.t = pts; uploadFrame(exp.last); }
+                Frame f;
+                double pts = 0;
+                if (exp.haveFirst) {
+                    f = std::move(exp.first);
+                    pts = exp.t + exp.start0;
+                    exp.haveFirst = false;
+                } else if (!exp.dec.read(f, pts)) { params = live; finishExport(false); return; }
+                if (exp.endAt > 0 && pts - exp.start0 > exp.endAt + 0.5 / exp.fps) { params = live; finishExport(false); return; }
+                if (!holding || exp.done == 0) { exp.last = std::move(f); exp.t = pts - exp.start0; uploadFrame(exp.last); }
             } else {
                 if (exp.done >= exp.total) { params = live; finishExport(false); return; }
                 if (exp.done == 0) uploadFrame(exp.last);
@@ -367,7 +410,8 @@ struct App {
             }
             params.time = float(exp.t);
             renderNow();
-            exp.enc.push(outputTopFirst().data(), true);
+            if (exp.gif) exp.gifw.push(outputTopFirst().data());
+            else exp.enc.push(outputTopFirst().data(), true);
             exp.done++;
         }
         params = live;
@@ -437,6 +481,8 @@ struct App {
     void tabSettings();
     void drawPreview(float x, float y, float w, float h);
     void drawStatusBar(float y, float w, float h);
+    float timelineHeight() const;
+    void drawTimeline(float x, float y, float w, float h);
 };
 
 // ---------------------------------------------------------------------------
@@ -600,6 +646,8 @@ void App::tabStyle() {
         int ch = cellHeightFromDetail(params.detail);
         std::snprintf(fmt, sizeof fmt, "%%.2f  (%dpx)", ch);
         ui::sliderRow("Detail", &params.detail, 0.0f, 1.0f, 0.6f, fmt, "Size of each character cell");
+        ui::sliderRow("Ignore black", &params.asciiBlack, 0.0f, 0.6f, 0.12f, "%.2f",
+                      "Areas darker than this get no characters, so only the subject is drawn");
         ui::rowLabel("Color");
         const char* cm[] = {"Mono", "Source"};
         ui::segmented("acol", &params.asciiColor, cm, 2);
@@ -779,21 +827,45 @@ void App::tabOutput() {
     ui::section("EXPORT");
     switch (media.kind()) {
         case SourceKind::None: ImGui::TextDisabled("Open a photo or video first."); break;
-        case SourceKind::Camera: ImGui::TextDisabled("Live camera: use Record Preview."); break;
-        case SourceKind::Video:
+        case SourceKind::Camera: ImGui::TextDisabled("Live camera: use Record or Clip."); break;
+        case SourceKind::Video: {
+            ImGui::BeginDisabled(exp.active);
+            if (exportFormat > 1) exportFormat = 0;
+            ui::rowLabel("Format");
+            const char* f[] = {"MP4", "GIF"};
+            ui::segmented("vidfmt", &exportFormat, f, 2);
+            ImGui::EndDisabled();
             ImGui::PushTextWrapPos(0);
-            ImGui::TextDisabled("Renders every frame of the video at %d x %d to MP4. Audio is not included yet.", outW, outH);
+            if (inPt > 0 || outPt > 0) {
+                char to[32];
+                if (outPt > 0) std::snprintf(to, sizeof to, "%.2f s", outPt); else std::snprintf(to, sizeof to, "end");
+                ImGui::TextColored(ui::accent(), "Range from the timeline: %.2f s - %s", inPt > 0 ? inPt : 0.0, to);
+            } else ImGui::TextDisabled("Whole video at %d x %d. Set In / Out on the timeline to export part of it.", outW, outH);
+            if (exportFormat == 0) ImGui::TextDisabled("Audio is not included yet.");
             ImGui::PopTextWrapPos();
             break;
+        }
         case SourceKind::Image: {
             ImGui::BeginDisabled(exp.active);
             ui::rowLabel("Format");
-            const char* f[] = {"PNG", "MP4 loop"};
-            ui::segmented("imgfmt", &imageExportMode, f, 2);
-            if (imageExportMode == 1) ui::sliderRow("Length", &imageExportSeconds, 1.0f, 30.0f, 5.0f, "%.0f s", "Animated effects (glitch, pulse...) baked into a video");
+            const char* f[] = {"PNG", "MP4 loop", "GIF loop"};
+            ui::segmented("imgfmt", &exportFormat, f, 3);
+            if (exportFormat >= 1)
+                ui::sliderRow("Length", &imageExportSeconds, 1.0f, 30.0f, 5.0f, "%.0f s", "Animated effects (glitch, pulse...) baked into a loop");
             ImGui::EndDisabled();
             break;
         }
+    }
+    if (exportIsGif() && media.kind() != SourceKind::None && media.kind() != SourceKind::Camera) {
+        ImGui::BeginDisabled(exp.active);
+        ui::rowLabel("GIF rate");
+        const char* fr[] = {"10", "15", "20", "25"};
+        ui::segmented("giffps", &gifFpsIdx, fr, 4);
+        ui::rowLabel("GIF width");
+        const char* gw[] = {"320", "480", "640", "Full"};
+        ui::segmented("gifw", &gifWidthIdx, gw, 4);
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("Smaller + slower = lighter file. GIFs get big fast.");
     }
     if (exp.active) {
         float frac = exp.total > 0 ? std::min(1.0f, float(exp.done) / exp.total) : 0.0f;
@@ -835,6 +907,7 @@ void App::tabSettings() {
     if (ImGui::Button("Open", ImVec2(half, 0))) revealFolder(exportDir());
 
     ui::section("INPUT CAMERA");
+    if (!camsListed) { refreshCameras(); camsListed = true; }
     ui::rowLabel("Camera");
     const char* cur = (camIdx >= 0 && camIdx < int(cams.size())) ? cams[camIdx].label.c_str() : "(none found)";
     if (ImGui::BeginCombo("##cam", cur)) {
@@ -897,12 +970,17 @@ void App::tabSettings() {
     ImGui::SameLine();
     ImGui::TextDisabled("v%s", kAppVersion);
     ImGui::Text("Developed by %s", kAppAuthor);
+    if (ImGui::SmallButton("scarz.cc")) openUrl(kAppWebsite);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Third-party licenses")) revealFolder(joinPath(exeDirPath(), "licenses"));
     ImGui::TextDisabled("Font: JetBrains Mono (SIL OFL 1.1)");
     ImGui::Spacing();
     ImGui::TextDisabled("Shortcuts");
     ImGui::TextDisabled("  Ctrl+O open   Ctrl+S PNG   Ctrl+R record");
     ImGui::TextDisabled("  Ctrl+K clip");
-    ImGui::TextDisabled("  Space pause   F fit view   Wheel zoom");
+    ImGui::TextDisabled("  Space play/pause   Left/Right frame step");
+    ImGui::TextDisabled("  Home/End jump   I/O in & out   L loop");
+    ImGui::TextDisabled("  F fit view   Wheel zoom");
 }
 
 void App::drawSidePanel(float x, float y, float w, float h) {
@@ -1013,10 +1091,6 @@ void App::drawPreview(float x, float y, float w, float h) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(70 * uiScale);
     ImGui::Combo("##fit2", &params.fill, "Fit\0Fill\0");
-    if (media.kind() == SourceKind::Video && !exp.active) {
-        ImGui::SameLine(0, 14 * uiScale);
-        if (ImGui::Button(media.paused() ? "Play" : "Pause", ImVec2(64 * uiScale, 0))) media.setPaused(!media.paused());
-    }
 
     float zw = 150 * uiScale;
     float rx = w - 12 * uiScale - zw - 52 * uiScale - 44 * uiScale - ImGui::GetStyle().ItemSpacing.x * 3;
@@ -1032,6 +1106,200 @@ void App::drawPreview(float x, float y, float w, float h) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%4.0f%%", s * 100.0f * (outW > 0 ? 1.0f : 0.0f));
+
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+enum class Icon { ToStart, PrevFrame, Play, Pause, NextFrame, ToEnd };
+
+static bool iconButton(const char* id, Icon icon, bool accentBg = false, const char* tip = nullptr) {
+    const float s = ImGui::GetFrameHeight();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool pressed = ImGui::InvisibleButton(id, ImVec2(s * (accentBg ? 1.5f : 1.15f), s));
+    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive(), dis = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 q = ImGui::GetItemRectMax();
+    ImU32 bg = accentBg ? ImGui::GetColorU32(ui::accent(act ? 0.95f : hov ? 0.75f : 0.55f))
+                        : ImGui::GetColorU32(act ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+    dl->AddRectFilled(p, q, bg, ImGui::GetStyle().FrameRounding);
+    ImU32 fg = ImGui::GetColorU32(dis ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+    const float cx = (p.x + q.x) * 0.5f, cy = (p.y + q.y) * 0.5f, r = s * 0.22f;
+    auto tri = [&](float x, float dir) {   // dir +1 points right
+        dl->AddTriangleFilled(ImVec2(x - dir * r * 0.8f, cy - r), ImVec2(x - dir * r * 0.8f, cy + r), ImVec2(x + dir * r * 0.9f, cy), fg);
+    };
+    auto bar = [&](float x) { dl->AddRectFilled(ImVec2(x - r * 0.18f, cy - r), ImVec2(x + r * 0.18f, cy + r), fg); };
+    switch (icon) {
+        case Icon::ToStart: bar(cx - r * 0.9f); tri(cx + r * 0.25f, -1); break;
+        case Icon::PrevFrame: tri(cx - r * 0.2f, -1); bar(cx + r * 0.85f); break;
+        case Icon::Play: tri(cx + r * 0.1f, +1); break;
+        case Icon::Pause: bar(cx - r * 0.45f); bar(cx + r * 0.45f); break;
+        case Icon::NextFrame: bar(cx - r * 0.85f); tri(cx + r * 0.2f, +1); break;
+        case Icon::ToEnd: tri(cx - r * 0.25f, +1); bar(cx + r * 0.9f); break;
+    }
+    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
+    return pressed;
+}
+
+static std::string fmtTime(double t, bool cents = true) {
+    if (t < 0) t = 0;
+    int total = int(t);
+    int h = total / 3600, m = (total / 60) % 60, sec = total % 60, cs = int((t - total) * 100);
+    char b[32];
+    if (h > 0) std::snprintf(b, sizeof b, "%d:%02d:%02d", h, m, sec);
+    else if (cents) std::snprintf(b, sizeof b, "%02d:%02d.%02d", m, sec, cs);
+    else std::snprintf(b, sizeof b, "%02d:%02d", m, sec);
+    return b;
+}
+
+float App::timelineHeight() const {
+    const float tab = 24 * uiScale;
+    return settings.showTimeline ? tab + 74 * uiScale : tab;
+}
+
+void App::drawTimeline(float x, float y, float w, float h) {
+    ImGui::SetNextWindowPos(ImVec2(x, y));
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.032f, 0.055f, 1));
+    ImGui::Begin("##timeline", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = 12 * uiScale, tabH = 24 * uiScale;
+    const bool video = media.kind() == SourceKind::Video && !exp.active;
+    const double dur = media.duration();
+    const double pos = scrubbing ? scrubT : media.position();
+
+    // ---- tab strip: click to show / hide ----
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + tabH), IM_COL32(14, 11, 20, 255));
+    dl->AddLine(ImVec2(x, y), ImVec2(x + w, y), IM_COL32(60, 40, 75, 255));
+    ImGui::SetCursorPos(ImVec2(pad * 0.5f, 0));
+    ImGui::PushFont(ui::gSmallFont);
+    {
+        const char* label = settings.showTimeline ? "TIMELINE  v" : "TIMELINE  ^";
+        ImVec2 ts = ImGui::CalcTextSize(label);
+        ImVec2 p0 = ImGui::GetCursorScreenPos();
+        ImVec2 sz(ts.x + 20 * uiScale, tabH);
+        if (ImGui::InvisibleButton("##tltab", sz)) { settings.showTimeline = !settings.showTimeline; settings.save(); }
+        bool hov = ImGui::IsItemHovered();
+        dl->AddRectFilled(ImVec2(p0.x, p0.y + 3), ImVec2(p0.x + sz.x, p0.y + sz.y), ImGui::GetColorU32(hov ? ImGuiCol_TabHovered : ImGuiCol_Tab),
+                          5, ImDrawFlags_RoundCornersTop);
+        if (settings.showTimeline) dl->AddLine(ImVec2(p0.x + 4, p0.y + 3), ImVec2(p0.x + sz.x - 4, p0.y + 3), ImGui::GetColorU32(ui::accent()), 2);
+        dl->AddText(ImVec2(p0.x + 10 * uiScale, p0.y + (sz.y - ts.y) * 0.5f + 1), ImGui::GetColorU32(ImGuiCol_Text), label);
+        if (hov) ImGui::SetTooltip(settings.showTimeline ? "Hide the timeline" : "Show the timeline");
+    }
+    // right side of the strip: what's loaded
+    {
+        char info[96];
+        if (media.kind() == SourceKind::Video) std::snprintf(info, sizeof info, "%s  |  %.2f fps  |  %s", fmtTime(pos).c_str(), media.fps(), fmtTime(dur).c_str());
+        else if (media.kind() == SourceKind::Camera) std::snprintf(info, sizeof info, "LIVE CAMERA");
+        else if (media.kind() == SourceKind::Image) std::snprintf(info, sizeof info, "PHOTO");
+        else std::snprintf(info, sizeof info, "NO SOURCE");
+        ImVec2 ts = ImGui::CalcTextSize(info);
+        dl->AddText(ImVec2(x + w - ts.x - pad, y + (tabH - ts.y) * 0.5f), ImGui::GetColorU32(media.kind() == SourceKind::Camera ? ImGuiCol_PlotHistogram : ImGuiCol_TextDisabled), info);
+    }
+    ImGui::PopFont();
+
+    if (!settings.showTimeline) { ImGui::End(); ImGui::PopStyleColor(); ImGui::PopStyleVar(); return; }
+
+    // ---- transport row ----
+    const float fh = ImGui::GetFrameHeight();
+    ImGui::SetCursorPos(ImVec2(pad, tabH + 8 * uiScale));
+    ImGui::BeginDisabled(!video);
+    const double frameT = 1.0 / (media.fps() > 0 ? media.fps() : 30.0);
+    if (iconButton("##start", Icon::ToStart, false, "Go to start (Home)")) media.seek(inPt > 0 ? inPt : 0.0);
+    ImGui::SameLine(0, 4 * uiScale);
+    if (iconButton("##prev", Icon::PrevFrame, false, "Previous frame (Left)")) { media.setPaused(true); media.step(-1); }
+    ImGui::SameLine(0, 4 * uiScale);
+    bool playing = video && !media.paused();
+    if (iconButton("##play", playing ? Icon::Pause : Icon::Play, true, "Play / pause (Space)")) media.setPaused(playing);
+    ImGui::SameLine(0, 4 * uiScale);
+    if (iconButton("##next", Icon::NextFrame, false, "Next frame (Right)")) { media.setPaused(true); media.step(+1); }
+    ImGui::SameLine(0, 4 * uiScale);
+    if (iconButton("##end", Icon::ToEnd, false, "Go to end (End)")) { media.setPaused(true); media.seek(outPt > 0 ? outPt : std::max(0.0, dur - frameT)); }
+    ImGui::SameLine(0, 14 * uiScale);
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s", fmtTime(pos).c_str());
+    ImGui::SameLine(0, 4 * uiScale);
+    ImGui::TextDisabled("/ %s", fmtTime(dur).c_str());
+
+    // right group: loop + in/out
+    const float bw = 64 * uiScale;
+    float rx = w - pad - bw * 4 - ImGui::GetStyle().ItemSpacing.x * 3;
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(rx, ImGui::GetCursorPosX() + 10));
+    bool lp = media.loop();
+    if (lp) { ImGui::PushStyleColor(ImGuiCol_Button, ui::accent(0.45f)); }
+    if (ImGui::Button("Loop", ImVec2(bw, 0))) media.setLoop(!lp);
+    if (lp) ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Loop playback (L)");
+    ImGui::SameLine();
+    if (ImGui::Button("In", ImVec2(bw, 0))) { inPt = media.position(); if (outPt > 0 && outPt <= inPt) outPt = -1; }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Set export start here (I)");
+    ImGui::SameLine();
+    if (ImGui::Button("Out", ImVec2(bw, 0))) { outPt = media.position(); if (inPt >= outPt) inPt = -1; }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Set export end here (O)");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(inPt < 0 && outPt < 0);
+    if (ImGui::Button("Clear", ImVec2(bw, 0))) { inPt = outPt = -1; }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+
+    // ---- scrub bar ----
+    ImGui::SetCursorPos(ImVec2(pad, tabH + 8 * uiScale + fh + 10 * uiScale));
+    const float barW = w - pad * 2, barH = 20 * uiScale;
+    ImVec2 b0 = ImGui::GetCursorScreenPos();
+    ImGui::BeginDisabled(!video || dur <= 0);
+    ImGui::InvisibleButton("##scrub", ImVec2(barW, barH));
+    ImGui::EndDisabled();
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    auto tx = [&](double t) { return b0.x + float(dur > 0 ? t / dur : 0) * barW; };
+    auto tAt = [&](float mx) { double f = (mx - b0.x) / barW; return std::clamp(f, 0.0, 1.0) * dur; };
+    if (act && video) {
+        scrubT = tAt(ImGui::GetIO().MousePos.x);
+        if (!scrubbing || std::fabs(scrubT - media.position()) > frameT * 0.5) media.seek(scrubT);
+        scrubbing = true;
+    } else if (scrubbing) {
+        scrubbing = false;
+        media.seek(scrubT);
+    }
+    const float ty0 = b0.y + barH * 0.3f, ty1 = b0.y + barH * 0.7f;
+    dl->AddRectFilled(ImVec2(b0.x, ty0), ImVec2(b0.x + barW, ty1), ImGui::GetColorU32(ImGuiCol_FrameBg), 4);
+    if (video && dur > 0) {
+        // ticks
+        const double steps[] = {1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
+        double tick = steps[0];
+        for (double st : steps) { tick = st; if (barW / (dur / st) >= 60 * uiScale) break; }
+        for (double t = tick; t < dur; t += tick)
+            dl->AddLine(ImVec2(tx(t), b0.y + barH * 0.15f), ImVec2(tx(t), b0.y + barH * 0.3f), IM_COL32(110, 80, 130, 160));
+        // in/out range
+        double a = inPt > 0 ? inPt : 0, bt = outPt > 0 ? outPt : dur;
+        if (inPt > 0 || outPt > 0) {
+            dl->AddRectFilled(ImVec2(tx(a), b0.y + 1), ImVec2(tx(bt), b0.y + barH - 1), ImGui::GetColorU32(ui::accent(0.16f)), 3);
+            if (inPt > 0) dl->AddRectFilled(ImVec2(tx(a) - 1.5f, b0.y), ImVec2(tx(a) + 1.5f, b0.y + barH), IM_COL32(120, 230, 160, 255));
+            if (outPt > 0) dl->AddRectFilled(ImVec2(tx(bt) - 1.5f, b0.y), ImVec2(tx(bt) + 1.5f, b0.y + barH), IM_COL32(255, 140, 120, 255));
+        }
+        // played
+        dl->AddRectFilled(ImVec2(b0.x, ty0), ImVec2(tx(pos), ty1), ImGui::GetColorU32(ui::accent(0.7f)), 4);
+        // playhead
+        float px = tx(pos);
+        dl->AddLine(ImVec2(px, b0.y - 2), ImVec2(px, b0.y + barH + 2), IM_COL32(250, 240, 255, 255), 2);
+        dl->AddCircleFilled(ImVec2(px, b0.y + barH * 0.5f), (hov || act) ? 7 * uiScale : 5 * uiScale, IM_COL32(250, 240, 255, 255));
+        if (hov && !act) {
+            double ht = tAt(ImGui::GetIO().MousePos.x);
+            dl->AddLine(ImVec2(tx(ht), b0.y), ImVec2(tx(ht), b0.y + barH), IM_COL32(255, 255, 255, 70));
+            ImGui::SetTooltip("%s", fmtTime(ht).c_str());
+        }
+    } else {
+        const char* msg = media.kind() == SourceKind::Camera ? "Live input - use Record or Clip to capture"
+                        : media.kind() == SourceKind::Image ? "Photos don't have a timeline - export a PNG, MP4 loop or GIF loop"
+                        : exp.active ? "Exporting..." : "Open a video to use the timeline";
+        ImVec2 ts = ImGui::CalcTextSize(msg);
+        dl->AddText(ImVec2(b0.x + (barW - ts.x) * 0.5f, b0.y + (barH - ts.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), msg);
+    }
 
     ImGui::End();
     ImGui::PopStyleColor();
@@ -1064,6 +1332,8 @@ void App::drawStatusBar(float y, float w, float h) {
 int main(int argc, char** argv) {
     int installed = vcamHandleCommandLine(argc, argv);   // elevated virtual-camera install run
     if (installed >= 0) return installed;
+    installCrashHandler();
+    setStage("settings");
     App app;
     app.settings.load();
     bool forceCpu = app.settings.forceCpu;
@@ -1073,6 +1343,7 @@ int main(int argc, char** argv) {
         else startFile = argv[i];
     }
 
+    setStage("window");
     if (!glfwInit()) { std::fprintf(stderr, "GLFW init failed\n"); return 1; }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -1132,6 +1403,7 @@ int main(int argc, char** argv) {
     ImGui_ImplOpenGL3_Init(glCore ? "#version 330 core" : "#version 130");
 
     // renderers
+    setStage("renderer init");
     std::string gpuErr;
     app.useGpu = glCore && !forceCpu && app.gpu.init(app.outW, app.outH, gpuErr);
     const char* glr = (const char*)glGetString(GL_RENDERER);
@@ -1145,12 +1417,16 @@ int main(int argc, char** argv) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, app.outW, app.outH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
+    setStage("outputs init");
     app.vcam = createVirtualCam();
     app.refreshVcamState();
     app.startReplay();
-    app.refreshCameras();
+    // cameras are listed when the Settings tab or Camera button needs them, never at startup
     if (!startFile.empty()) app.openPath(startFile);
     else app.notify(std::string("Welcome to SMEARMOSH v") + kAppVersion + ". Open a file or drop one in.");
+    std::string crashNote = takePreviousCrashNote();
+    if (!crashNote.empty()) app.notify(crashNote, 12);
+    setStage("main loop");
 
     double last = glfwGetTime();
     while (!glfwWindowShouldClose(win)) {
@@ -1167,20 +1443,34 @@ int main(int argc, char** argv) {
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S) && !app.exp.active) app.savePngNow();
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_R) && !app.exp.active) app.toggleRecording();
             if (ctrl && ImGui::IsKeyPressed(ImGuiKey_K) && app.settings.clipBuffer) app.openClipPopup = true;
-            if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_Space) && app.media.kind() == SourceKind::Video)
-                app.media.setPaused(!app.media.paused());
+            const bool vid = app.media.kind() == SourceKind::Video && !app.exp.active;
+            if (!ctrl && vid) {
+                const double ft = 1.0 / (app.media.fps() > 0 ? app.media.fps() : 30.0);
+                if (ImGui::IsKeyPressed(ImGuiKey_Space)) app.media.setPaused(!app.media.paused());
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) { app.media.setPaused(true); app.media.step(-1); }
+                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) { app.media.setPaused(true); app.media.step(+1); }
+                if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) app.media.seek(app.inPt > 0 ? app.inPt : 0.0);
+                if (ImGui::IsKeyPressed(ImGuiKey_End, false)) { app.media.setPaused(true); app.media.seek(app.outPt > 0 ? app.outPt : std::max(0.0, app.media.duration() - ft)); }
+                if (ImGui::IsKeyPressed(ImGuiKey_I, false)) app.inPt = app.media.position();
+                if (ImGui::IsKeyPressed(ImGuiKey_O, false)) app.outPt = app.media.position();
+                if (ImGui::IsKeyPressed(ImGuiKey_L, false)) app.media.setLoop(!app.media.loop());
+                if (app.inPt >= 0 && app.outPt >= 0 && app.outPt <= app.inPt) app.outPt = -1;
+            }
             if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_F)) { app.zoom = 1; app.pan = ImVec2(0, 0); }
         }
 
         if (app.exp.active) {
+            setStage("export");
             app.stepExport();
         } else {
+            setStage("render");
             app.tickLive(dt);
             app.applyOutputSize();
             app.renderNow();
             app.feedOutputs();
         }
 
+        setStage("ui");
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
@@ -1189,7 +1479,9 @@ int main(int argc, char** argv) {
         const float sideW = std::min(380 * app.uiScale, disp.x * 0.45f);
         app.drawTopBar(topH);
         app.drawSidePanel(0, topH, sideW, disp.y - topH - statusH);
-        app.drawPreview(sideW, topH, disp.x - sideW, disp.y - topH - statusH);
+        const float tlH = app.timelineHeight();
+        app.drawPreview(sideW, topH, disp.x - sideW, disp.y - topH - statusH - tlH);
+        app.drawTimeline(sideW, disp.y - statusH - tlH, disp.x - sideW, tlH);
         app.drawStatusBar(disp.y - statusH, disp.x, statusH);
         app.drawClipPopup();
 

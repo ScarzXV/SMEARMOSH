@@ -1,5 +1,6 @@
 #include "platform.h"
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -27,6 +28,7 @@ static std::wstring widen(const std::string& s) {
     w.resize(n - 1);
     return w;
 }
+static fs::path toPathEarly(const std::string& s);
 static std::string narrow(const wchar_t* w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
     std::string s(n, 0);
@@ -83,6 +85,84 @@ std::string pickFolderDialog(const std::string& start) { return runDialog(true, 
 void revealFolder(const std::string& path) {
     ShellExecuteW(nullptr, L"open", widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+std::string exeDirPath() {
+    wchar_t p[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, p, MAX_PATH);
+    std::wstring s(p, n);
+    size_t k = s.find_last_of(L"\\/");
+    return narrow((k == std::wstring::npos ? std::wstring(L".") : s.substr(0, k)).c_str());
+}
+void openUrl(const std::string& url) {
+    ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+static volatile const char* g_stage = "startup";
+static wchar_t g_crashPath[MAX_PATH] = {0};
+void setStage(const char* stage) { g_stage = stage; }
+
+static void crashWrite(HANDLE f, const char* s) { DWORD w; WriteFile(f, s, DWORD(strlen(s)), &w, nullptr); }
+static void crashAddr(HANDLE f, DWORD64 addr) {
+    char line[MAX_PATH + 64];
+    HMODULE mod = nullptr;
+    wchar_t wpath[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)(uintptr_t)addr, &mod) && mod)
+        GetModuleFileNameW(mod, wpath, MAX_PATH);
+    const wchar_t* base = wcsrchr(wpath, L'\\');
+    base = base ? base + 1 : wpath;
+    char nb[MAX_PATH];
+    WideCharToMultiByte(CP_UTF8, 0, base, -1, nb, MAX_PATH, nullptr, nullptr);
+    std::snprintf(line, sizeof line, "  %s+0x%llx\r\n", nb, (unsigned long long)(addr - (DWORD64)(uintptr_t)mod));
+    crashWrite(f, line);
+}
+static LONG WINAPI onCrash(EXCEPTION_POINTERS* ep) {
+    HANDLE f = CreateFileW(g_crashPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        char head[512];
+        std::snprintf(head, sizeof head, "SMEARMOSH crash report\r\nversion: %s\r\nstage: %s\r\nexception: 0x%08lx at\r\n",
+                      "1.0.0", (const char*)g_stage, (unsigned long)ep->ExceptionRecord->ExceptionCode);
+        crashWrite(f, head);
+#if defined(_M_X64) || defined(__x86_64__)
+        CONTEXT ctx = *ep->ContextRecord;
+        crashWrite(f, "stack:\r\n");
+        for (int i = 0; i < 24 && ctx.Rip; ++i) {
+            crashAddr(f, ctx.Rip);
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
+            if (!fn) {   // leaf function: return address is at the stack pointer
+                if (!ctx.Rsp || IsBadReadPtr((void*)(uintptr_t)ctx.Rsp, 8)) break;
+                ctx.Rip = *(DWORD64*)(uintptr_t)ctx.Rsp;
+                ctx.Rsp += 8;
+            } else {
+                void* hd = nullptr;
+                DWORD64 est = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, fn, &ctx, &hd, &est, nullptr);
+            }
+        }
+#else
+        crashAddr(f, (DWORD64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress);
+#endif
+        CloseHandle(f);
+    }
+    std::wstring msg = std::wstring(L"SMEARMOSH crashed and has to close.\n\nA crash report was saved to:\n") + g_crashPath +
+                       L"\n\nPlease send it to ScarzXV so it can be fixed.";
+    MessageBoxW(nullptr, msg.c_str(), L"SMEARMOSH", MB_OK | MB_ICONERROR);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+void installCrashHandler() {
+    std::wstring p = widen(joinPath(configDir(), "crash.log"));
+    wcsncpy(g_crashPath, p.c_str(), MAX_PATH - 1);
+    SetUnhandledExceptionFilter(onCrash);
+}
+std::string takePreviousCrashNote() {
+    std::string p = joinPath(configDir(), "crash.log");
+    std::error_code ec;
+    if (!fs::exists(toPathEarly(p), ec)) return {};
+    std::string old = p + ".seen";
+    fs::rename(toPathEarly(p), toPathEarly(old), ec);
+    return "SMEARMOSH crashed last time. Report: " + old;
+}
+
 std::string configDir() {
     const wchar_t* app = _wgetenv(L"APPDATA");
     std::string d = app ? joinPath(narrow(app), "SMEARMOSH") : "SMEARMOSH";
@@ -100,6 +180,7 @@ std::string defaultExportDir() {
     return joinPath(base, "SMEARMOSH");
 }
 static fs::path toPath(const std::string& s) { return fs::path(widen(s)); }
+static fs::path toPathEarly(const std::string& s) { return toPath(s); }
 
 #else   // ---------------- Linux / macOS ----------------
 
@@ -149,6 +230,16 @@ void revealFolder(const std::string& path) {
     int r = std::system(cmd.c_str());
     (void)r;
 }
+void openUrl(const std::string& url) { revealFolder(url); }
+std::string exeDirPath() {
+    std::error_code ec;
+    fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? std::string(".") : p.parent_path().string();
+}
+void setStage(const char*) {}
+void installCrashHandler() {}
+std::string takePreviousCrashNote() { return {}; }
+
 std::string configDir() {
     const char* home = std::getenv("HOME");
 #if defined(__APPLE__)
@@ -216,6 +307,7 @@ void Settings::load() {
         else if (k == "force_cpu") forceCpu = v == "1";
         else if (k == "record_fps") recordFps = std::atoi(v.c_str()) == 60 ? 60 : 30;
         else if (k == "clip_buffer") clipBuffer = v == "1";
+        else if (k == "show_timeline") showTimeline = v == "1";
     }
 }
 
@@ -227,7 +319,8 @@ void Settings::save() const {
       << "vsync=" << (vsync ? 1 : 0) << "\n"
       << "force_cpu=" << (forceCpu ? 1 : 0) << "\n"
       << "record_fps=" << recordFps << "\n"
-      << "clip_buffer=" << (clipBuffer ? 1 : 0) << "\n";
+      << "clip_buffer=" << (clipBuffer ? 1 : 0) << "\n"
+      << "show_timeline=" << (showTimeline ? 1 : 0) << "\n";
 }
 
 }  // namespace sm

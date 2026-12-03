@@ -67,6 +67,19 @@ static DWORD windowsBuild() {
     if (fn && fn(&v) == 0) return v.dwBuildNumber;
     return 0;
 }
+// Media Foundation is loaded on demand so SMEARMOSH still starts on Windows "N" editions.
+typedef HRESULT(WINAPI* PFN_MFStartup)(ULONG, DWORD);
+typedef HRESULT(WINAPI* PFN_MFShutdown)();
+static HMODULE mfplat() { static HMODULE m = LoadLibraryW(L"mfplat.dll"); return m; }
+static HRESULT mfStartup() {
+    PFN_MFStartup f = mfplat() ? (PFN_MFStartup)(void*)GetProcAddress(mfplat(), "MFStartup") : nullptr;
+    return f ? f(MF_VERSION, MFSTARTUP_LITE) : E_NOTIMPL;
+}
+static void mfShutdown() {
+    PFN_MFShutdown f = mfplat() ? (PFN_MFShutdown)(void*)GetProcAddress(mfplat(), "MFShutdown") : nullptr;
+    if (f) f();
+}
+
 static PFN_MFCreateVirtualCamera loadCreateFn() {
     HMODULE m = LoadLibraryW(L"mfsensorgroup.dll");
     return m ? (PFN_MFCreateVirtualCamera)(void*)GetProcAddress(m, "MFCreateVirtualCamera") : nullptr;
@@ -194,7 +207,7 @@ public:
         for (int x = 0; x < sw_; ++x) xmap_[x] = std::min(w - 1, int((x + 0.5f) * w / sw_));
 
         com_ = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
-        mf_ = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        mf_ = SUCCEEDED(mfStartup());
         PFN_MFCreateVirtualCamera create = loadCreateFn();
         if (!create) { err = "Needs Windows 11"; stop(); return false; }
         std::wstring wname = widen(name.empty() ? std::string("SMEARMOSH") : name);
@@ -244,7 +257,7 @@ public:
         if (view_) { ((smvc::Header*)view_)->writeTickMs = 0; UnmapViewOfFile(view_); view_ = nullptr; }
         if (map_) { CloseHandle(map_); map_ = nullptr; }
         if (file_ != INVALID_HANDLE_VALUE) { CloseHandle(file_); file_ = INVALID_HANDLE_VALUE; }
-        if (mf_) { MFShutdown(); mf_ = false; }
+        if (mf_) { mfShutdown(); mf_ = false; }
         if (com_) { CoUninitialize(); com_ = false; }
         running_ = false;
     }

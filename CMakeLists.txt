@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SMEARMOSH VERSION 0.3.0 LANGUAGES C CXX)
+project(SMEARMOSH VERSION 1.0.0 LANGUAGES C CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -39,10 +39,10 @@ target_include_directories(glad PUBLIC third_party/glad/include)
 # ---- FFmpeg: pkg-config (MSYS2 / Linux / macOS) or vcpkg --------------------
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
-  pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavdevice libswscale libavutil)
+  pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavdevice libavfilter libswscale libavutil)
 endif()
 if(NOT FFMPEG_FOUND)
-  find_package(FFMPEG REQUIRED)  # vcpkg: ffmpeg[avcodec,avformat,avdevice,swscale]
+  find_package(FFMPEG REQUIRED)  # vcpkg: ffmpeg[avcodec,avformat,avdevice,avfilter,swscale]
 endif()
 
 # ---- shared core (renderers, glyphs, font) ------------------------------------
@@ -53,7 +53,7 @@ target_link_libraries(smearmosh_core PUBLIC imgui_core)
 
 # ---- SMEARMOSH --------------------------------------------------------------
 set(APP_SOURCES
-  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp
+  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp src/gif.cpp
   src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
 if(WIN32)
   list(APPEND APP_SOURCES assets/smearmosh.rc src/vcam_win.cpp)
@@ -70,7 +70,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(smearmosh PRIVATE Threads::Threads)
 
 if(WIN32)
-  target_link_libraries(smearmosh PRIVATE ole32 uuid shell32 comdlg32 mfplat mfuuid advapi32)
+  target_link_libraries(smearmosh PRIVATE ole32 oleaut32 uuid strmiids shell32 comdlg32 advapi32)
   set_target_properties(smearmosh PROPERTIES WIN32_EXECUTABLE TRUE)   # no console window
   if(MSVC)
     target_link_options(smearmosh PRIVATE /ENTRY:mainCRTStartup)
@@ -81,6 +81,10 @@ if(MSVC)
   target_compile_options(smearmosh_core PRIVATE /utf-8)
 else()
   target_compile_options(smearmosh PRIVATE -Wall -Wextra -O2)
+  if(WIN32)
+    # map file turns crash.log offsets back into function names
+    target_link_options(smearmosh PRIVATE "-Wl,-Map=${CMAKE_BINARY_DIR}/smearmosh.map")
+  endif()
 endif()
 if(APPLE)
   target_link_libraries(smearmosh PRIVATE "-framework OpenGL")
