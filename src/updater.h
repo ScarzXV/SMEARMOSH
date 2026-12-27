@@ -1,11 +1,18 @@
 #pragma once
 // Checks GitHub Releases for a newer SMEARMOSH, downloads its installer and verifies it.
 #include <atomic>
+#include <functional>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
 
 namespace sm {
+
+// Streams an https URL into `sink` (data, size, total or 0). Returns the HTTP status, 0 if it broke off.
+// from > 0 resumes there (status 206).
+using HttpSink = std::function<bool(const void*, size_t, double)>;
+int httpGet(const std::string& url, const HttpSink& sink, int64_t from = 0);
 
 int compareVersions(const std::string& a, const std::string& b);   // <0, 0, >0
 

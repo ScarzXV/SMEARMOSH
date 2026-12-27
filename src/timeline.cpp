@@ -87,8 +87,9 @@ std::set<int> App::target(double t) const {
 }
 
 void App::afterEdit(bool pack) {
-    proj.dropEmptyTracks();
     if (pack && settings.magnet) proj.packMain(settings.link);
+    proj.followOwners(settings.link);
+    proj.dropEmptyTracks();
     std::set<int> keep;
     for (int id : sel) if (proj.find(id)) keep.insert(id);
     sel = keep;
@@ -112,7 +113,7 @@ void App::trimAt(bool left) {
     proj.trimTo(t, ids, left);
     if (left && back >= 0) {
         // blocks that start inside the removed part move to the new start instead of getting lost
-        for (auto& tr : proj.tracks) if (tr.kind != TrackKind::Video) for (auto& c : tr.clips) if (settings.link && !ids.count(c.id) && c.start >= back && c.start < proj.snapT(t)) { const double e = c.end(); c.start = proj.snapT(t); c.dur = std::max(proj.frame(), e - c.start); }
+        for (auto& tr : proj.tracks) if (tr.kind != TrackKind::Video) for (auto& c : tr.clips) if (settings.link && !ids.count(c.id) && !(c.caption() && c.owner) && c.start >= back && c.start < proj.snapT(t)) { const double e = c.end(); c.start = proj.snapT(t); c.dur = std::max(proj.frame(), e - c.start); }
     }
     afterEdit();
     if (back >= 0) seek(back);
@@ -256,6 +257,11 @@ void App::shortcuts() {
         if (v) { for (int id : sel) if (Clip* k = proj.find(id)) k->volume = std::clamp(k->volume + v * 0.1f, 0.0f, 2.0f); dirty = true; }
         return;
     }
+    if (key(ImGuiKey_T)) {
+        if (tapClip) { tapKey(); return; }
+        if (sel.size() == 1) if (const Clip* k = proj.find(*sel.begin())) if (k->caption()) { startTapping(k->id); return; }
+    }
+    if (tapClip && (key(ImGuiKey_Escape) || key(ImGuiKey_Space))) { tapClip = 0; player->pause(); return; }
     if (key(ImGuiKey_Space)) setPlaying(!player->playing());
     if (key(ImGuiKey_K)) setPlaying(false);
     for (int d : {1, -1})
@@ -424,7 +430,7 @@ void App::tabTimed() {
 void App::drawInspector(float x, float y, float w, float h) {
     ImGui::SetNextWindowPos(ImVec2(x, y));
     ImGui::SetNextWindowSize(ImVec2(w, h));
-    ImGui::Begin("##inspector", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::Begin("##inspector", nullptr, ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::BeginDisabled(exp.active || tl.mode != Timeline::None);
     int ti = 0;
     Clip* c = proj.find(*sel.begin(), &ti);
@@ -432,6 +438,9 @@ void App::drawInspector(float x, float y, float w, float h) {
     if (sel.size() > 1 || !c) {
         ui::section("SELECTION");
         ImGui::Text("%d clips selected", int(sel.size()));
+    } else if (c->caption()) {
+        captionInspector(*c, ch);
+        c = proj.find(*sel.begin(), &ti);
     } else if (!c->media) {
         const FxDef& d = fxDef(c->fx);
         ui::section(d.name);
@@ -495,6 +504,8 @@ void App::drawInspector(float x, float y, float w, float h) {
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) sp = 1;
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Right-click for normal speed, Ctrl+click to type\nSound changes pitch with speed");
             if (sp != c->speed) {
+                const double zero = c->start - c->in / c->speed, was = c->speed;
+                const int cid = c->id;
                 const double src = c->dur * c->speed;   // same footage, new length
                 c->speed = sp;
                 c->dur = std::max(proj.frame(), proj.snapT(src / sp));
@@ -502,6 +513,7 @@ void App::drawInspector(float x, float y, float w, float h) {
                 const int mt = proj.mainTrack();
                 if (ti == mt && settings.magnet) proj.packMain(settings.link);
                 else for (auto& o : proj.tracks[ti].clips) if (o.start > c->start + 1e-6 && o.start < c->end()) c->dur = o.start - c->start;
+                proj.rescaleCaptions(cid, zero, was);
                 ch = true;
             }
         }
@@ -540,6 +552,13 @@ void App::drawInspector(float x, float y, float w, float h) {
 
 void App::clipMenu() {
     const double t = playT();
+    if (sel.size() == 1) {
+        const int id = *sel.begin();
+        const Clip* c = proj.find(id);
+        const Media* m = c && c->media ? proj.findMedia(c->media) : nullptr;
+        if (m && m->audio) { if (ImGui::MenuItem("Auto lyrics...")) askLyrics(id); ImGui::Separator(); }
+        if (c && c->caption()) { if (ImGui::MenuItem("Tap it in time", "T")) startTapping(id); if (ImGui::MenuItem("Lyric look...")) forceTab = TabLyrics; ImGui::Separator(); }
+    }
     if (ImGui::MenuItem("Split at playhead", "Ctrl+B")) splitAt(t, false);
     if (ImGui::MenuItem("Delete left", "Q")) trimAt(true);
     if (ImGui::MenuItem("Delete right", "W")) trimAt(false);
@@ -694,7 +713,7 @@ void App::drawLanes(float x, float y, float w, float h) {
 
     // While dragging, rows are measured on the untouched copy so they don't jump under the mouse.
     const Project& lay = tl.mode == Timeline::Move ? tl.base : proj;
-    auto rowH = [&](const Project& p, int i) { return (p.tracks[i].kind == TrackKind::Fx ? 26 : p.tracks[i].kind == TrackKind::Audio ? 40 : i == p.mainTrack() ? 62 : 50) * S; };
+    auto rowH = [&](const Project& p, int i) { return (p.tracks[i].kind == TrackKind::Fx ? 26 : p.tracks[i].kind == TrackKind::Lyrics ? 32 : p.tracks[i].kind == TrackKind::Audio ? 40 : i == p.mainTrack() ? 62 : 50) * S; };
     auto rowsOf = [&](const Project& p, std::vector<float>& tops) {
         float t = 0;
         for (int i = 0; i < int(p.tracks.size()); ++i) { tops.push_back(t); t += rowH(p, i) + gapY; }
@@ -839,7 +858,7 @@ void App::drawLanes(float x, float y, float w, float h) {
             tl.selBase = io.KeyCtrl || io.KeyShift ? sel : std::set<int>();
         }
     }
-    if (hov && edit && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (hov && edit && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {   // on release: a popup opened on press is closed again
         if (hotId) { if (!sel.count(hotId)) sel = {hotId}; ImGui::OpenPopup("##clipmenu"); }
         else ImGui::OpenPopup("##lanemenu");
     }
@@ -897,11 +916,12 @@ void App::drawLanes(float x, float y, float w, float h) {
                 const double t = std::clamp(proj.snapT(snap(c->start + mt - tl.grabT, &tl.snapLine)), lo, c->end() - fr);
                 const double d = t - c->start;
                 if (limited) c->in = std::max(0.0, c->in + d * c->speed);
+                else if (c->caption()) c->in += d;
                 c->start = t; c->dur -= d;
             } else {
                 const double t = std::clamp(proj.snapT(snap(c->end() + mt - tl.grabT, &tl.snapLine)), c->start + fr, hi);
                 c->dur = std::max(fr, std::min(t - c->start, std::max(fr, std::floor(proj.maxDur(*c) * proj.fps + 1e-3) / proj.fps)));
-                if (free) proj.packMain(settings.link);
+                if (free) { proj.packMain(settings.link); proj.followOwners(settings.link); }
             }
             dirty = true;
         } break;
@@ -930,7 +950,13 @@ void App::drawLanes(float x, float y, float w, float h) {
             bool fresh = false;
             if (row >= 0 && row < nT && tl.base.tracks[row].kind == kind && !tl.base.tracks[row].locked) to = row;
             else if (kind == TrackKind::Video) { if (row > main) to = main; else fresh = true; }
-            else if (kind == TrackKind::Fx) { if (row < 0) fresh = true; else if (row < nT && tl.base.tracks[row].kind != kind) { to = 0; while (to + 1 < nT && tl.base.tracks[to + 1].kind == kind) ++to; } }
+            else if (kind != TrackKind::Audio) {
+                if (row < 0) fresh = true;
+                else if (row >= nT || tl.base.tracks[row].kind != kind) {   // nearest row of its own kind
+                    int best = 1 << 20;
+                    for (int i = 0; i < nT; ++i) if (tl.base.tracks[i].kind == kind && std::abs(i - row) < best) { best = std::abs(i - row); to = i; }
+                }
+            }
             else if (row >= nT) fresh = true;
             std::vector<Clip> mv;
             std::vector<int> from;
@@ -975,6 +1001,7 @@ void App::drawLanes(float x, float y, float w, float h) {
                     at = proj.find(c.id)->end() + 1e-4;
                 }
             }
+            proj.followOwners(settings.link, sel);
             dirty = true;
         } break;
     }
@@ -1043,6 +1070,18 @@ void App::drawLanes(float x, float y, float w, float h) {
             dl->AddRectFilled(p, q, rgba(d.rgb, c.off ? 0.2f : 0.5f, alpha), 4 * S);
             dl->AddRectFilled(p, ImVec2(p.x + 3 * S, q.y), rgba(d.rgb, 1, alpha), 4 * S, ImDrawFlags_RoundCornersLeft);
             clipText(dl, ImVec2(std::max(a, lx) + 8 * S, ry + (rh - tH) / 2), b - 4, IM_COL32(255, 250, 255, alpha), d.name);
+        } else if (kind == TrackKind::Lyrics) {
+            const Clip* o = c.owner ? proj.find(c.owner) : nullptr;
+            const bool cut = c.off || (o && (c.end() <= o->start || c.start >= o->end()));
+            dl->AddRectFilled(p, q, cut ? IM_COL32(50, 38, 30, alpha) : IM_COL32(118, 74, 30, alpha), 4 * S);
+            const int pal = proj.styles[size_t(c.style)].palette;
+            for (auto& y : c.syl) {   // a tick per syllable, in its rhyme color
+                const float sx = X(c.start - c.in + y.t), sw = std::max(2.0f, float(y.dur * tl.pps) - 1);
+                if (sx + sw < ra || sx > rb) continue;
+                const float* rc = rhymeColor(pal, std::max(0, y.rhyme));
+                dl->AddRectFilled(ImVec2(sx, ry + rh - 6 * S), ImVec2(sx + sw, ry + rh - 2 * S), y.rhyme >= 0 ? ImGui::GetColorU32(ImVec4(rc[0], rc[1], rc[2], alpha / 255.0f)) : IM_COL32(230, 200, 160, alpha / 2), 1);
+            }
+            clipText(dl, ImVec2(std::max(a, lx) + 6 * S, ry + 3 * S), b - 4, IM_COL32(255, 244, 228, cut ? alpha / 2 : alpha), proj.captionText(c).c_str());
         } else {
             const bool audio = kind == TrackKind::Audio;
             dl->AddRectFilled(p, q, audio ? IM_COL32(20, 78, 72, alpha) : IM_COL32(56, 38, 84, alpha), 4 * S);
@@ -1170,6 +1209,7 @@ void App::drawLanes(float x, float y, float w, float h) {
         if (ry + rh < ly || ry > y + h) { if (t.kind == TrackKind::Video) --overlay; continue; }
         char name[32];
         if (t.kind == TrackKind::Fx) std::snprintf(name, sizeof name, "FX");
+        else if (t.kind == TrackKind::Lyrics) std::snprintf(name, sizeof name, "Lyrics");
         else if (t.kind == TrackKind::Audio) std::snprintf(name, sizeof name, "Sound %d", ++sound);
         else if (i == proj.mainTrack()) std::snprintf(name, sizeof name, "Main");
         else std::snprintf(name, sizeof name, "Layer %d", overlay--);
@@ -1191,7 +1231,7 @@ void App::drawLanes(float x, float y, float w, float h) {
         bool ch = false;
         if (btn("l", t.locked ? Icon::Lock : Icon::Unlock, t.locked, t.locked ? "Unlock track" : "Lock track")) { t.locked = !t.locked; ch = true; }
         if (t.kind != TrackKind::Audio && btn("h", t.hidden ? Icon::EyeOff : Icon::Eye, t.hidden, t.hidden ? "Show track" : "Hide track")) { t.hidden = !t.hidden; ch = true; }
-        if (t.kind != TrackKind::Fx && btn("m", t.muted ? Icon::SpeakerOff : Icon::Speaker, t.muted, t.muted ? "Unmute track" : "Mute track")) { t.muted = !t.muted; ch = true; }
+        if (t.kind != TrackKind::Fx && t.kind != TrackKind::Lyrics && btn("m", t.muted ? Icon::SpeakerOff : Icon::Speaker, t.muted, t.muted ? "Unmute track" : "Mute track")) { t.muted = !t.muted; ch = true; }
         if (ch) dirty = hadInput = true;
         ImGui::PopID();
     }

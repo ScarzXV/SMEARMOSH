@@ -92,6 +92,18 @@ static std::vector<std::string> runDialog(bool folder, const std::string& start)
     return result;
 }
 std::vector<std::string> openMediaDialog() { return runDialog(false, ""); }
+std::vector<std::string> openFontDialog() {
+    wchar_t file[2048] = L"";
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.lpstrFilter = L"Fonts (ttf, otf)\0*.ttf;*.otf\0";
+    o.lpstrFile = file;
+    o.nMaxFile = 2048;
+    o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    std::vector<std::string> r;
+    if (GetOpenFileNameW(&o)) r.push_back(narrow(file));
+    return r;
+}
 std::string pickFolderDialog(const std::string& start) { auto r = runDialog(true, start); return r.empty() ? "" : r[0]; }
 std::string saveFileDialog(const std::string& name, const char* ext, const char* what) {
     wchar_t file[2048] = L"";
@@ -238,6 +250,10 @@ static std::string shellQuote(const std::string& s) {
     for (char c : s) q += (c == '\'') ? std::string("'\\''") : std::string(1, c);
     return q + "'";
 }
+std::vector<std::string> openFontDialog() {
+    std::string r = runCapture("zenity --file-selection --title='Add a font' 2>/dev/null");
+    return r.empty() ? std::vector<std::string>() : std::vector<std::string>{r};
+}
 std::vector<std::string> openMediaDialog() {
 #if defined(__APPLE__)
     std::string r = runCapture("osascript -e 'POSIX path of (choose file with prompt \"Import\")' 2>/dev/null");
@@ -335,6 +351,8 @@ bool writeTextFile(const std::string& path, const std::string& text) {
     return !ec;
 }
 bool fileExists(const std::string& path) { std::error_code ec; return fs::is_regular_file(toPath(path), ec); }
+bool renameFile(const std::string& a, const std::string& b) { std::error_code ec; fs::rename(toPath(a), toPath(b), ec); return !ec; }
+bool copyFileTo(const std::string& a, const std::string& b) { std::error_code ec; fs::copy_file(toPath(a), toPath(b), fs::copy_options::overwrite_existing, ec); return !ec; }
 void removeFile(const std::string& path) { std::error_code ec; fs::remove(toPath(path), ec); }
 std::vector<std::string> listFiles(const std::string& dir, const char* ext) {
     std::vector<std::string> out;

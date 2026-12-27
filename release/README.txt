@@ -28,6 +28,13 @@ EDITING
   The keys are the same as CapCut on PC: Ctrl+B split, Q / W trim to the playhead,
   A / B select / split tool, Ctrl+Z undo. Full list in the Settings tab.
 
+LYRICS
+  Right-click a song or video on the timeline and pick Auto lyrics. The first time it
+  downloads a 574 MB listening model; after that it works offline. Your music never
+  leaves your PC. Paste the lyrics if you have them for perfect spelling. Fix words in
+  the LYRICS tab, press T to tap syllables in time, and pick a look.
+  Needs a processor from about 2014 or newer.
+
 UPDATES
   Menu -> Check for updates.
 

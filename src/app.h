@@ -17,6 +17,7 @@
 #include "encoder.h"
 #include "gif.h"
 #include "glyphs.h"
+#include "lyrics.h"
 #include "media_cache.h"
 #include "media_source.h"
 #include "platform.h"
@@ -25,6 +26,7 @@
 #include "renderer_cpu.h"
 #include "renderer_gpu.h"
 #include "replay.h"
+#include "transcribe.h"
 #include "ui.h"
 #include "updater.h"
 #include "vcam.h"
@@ -33,7 +35,7 @@ using namespace sm;
 
 constexpr int kClipMaxSeconds = 120;
 constexpr int kClipFps = 30;
-enum Tab { TabMedia = 0, TabTimed, TabStyle, TabEffects, TabOutput, TabSettings, TabCount };
+enum Tab { TabMedia = 0, TabLyrics, TabTimed, TabStyle, TabEffects, TabOutput, TabSettings, TabCount };
 enum class Icon { ToStart, PrevFrame, Play, Pause, NextFrame, ToEnd, Undo, Redo, Select, Blade, Split, CutLeft, CutRight,
                   Trash, Magnet, Snap, Link, Skim, Marker, Eye, EyeOff, Speaker, SpeakerOff, Lock, Unlock, Loop, Fit };
 
@@ -83,6 +85,18 @@ struct App {
     std::string projectPath, savedState;
     double inPt = -1, outPt = -1;       // export / loop range, -1 = not set
     bool loop = false;
+
+    // ---- lyrics ----
+    Transcriber scribe;
+    bool lyricPopup = false, scribeTold = false;
+    int lyricClip = 0;                  // clip the dialog is about
+    int sylSel = -1, lastLine = 0;
+    int tapClip = 0;                    // caption being tapped in, 0 = none
+    size_t tapNext = 0;
+    std::vector<LyBatch> lyBatches;
+    const Project* lyricP = nullptr;    // edit and time the next render shows
+    double lyricT = 0;
+    bool hadLyrics = false;
 
     // ---- camera ----
     CameraSource camera;
@@ -214,6 +228,16 @@ struct App {
     void drawClipPopup();
     void drawUpdatePopup();
     void drawOpenPopup();
+
+    // ---- lyrics_ui.cpp ----
+    void tabLyrics();
+    bool lyricStyleUi(LyricStyle& s);
+    void captionInspector(Clip& c, bool& changed);
+    void askLyrics(int clip);
+    void drawLyricPopup();
+    void pollLyrics();
+    void startTapping(int id);
+    void tapKey();
 
     // ---- timeline.cpp ----
     void tabMedia();

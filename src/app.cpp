@@ -95,13 +95,25 @@ void App::renderNow() {
         buildGlyphSet(chars, !effLook.asTyped, it->second);
     }
     if (key != lastGlyphKey) { lastGlyphKey = key; cpuNeedsRender = true; }
-    if (useGpu) gpu.render(eff, it->second);
+    if (lyricP && !camOn()) buildLyrics(*lyricP, lyricT, outW, outH, lyBatches);
+    else lyBatches.clear();
+    if (useGpu) gpu.render(eff, it->second, lyBatches);
     else {
-        const bool animated = eff.glitch > 0 || eff.noise > 0 || eff.sparkle > 0 || eff.pulse > 0;
+        bool under = false;
+        for (auto& b : lyBatches) under |= b.under;
+        if (under) {
+            Frame f = lyricP == &proj ? frame : exp.f;
+            drawLyricsCpu(lyBatches, true, f.rgba.data(), f.w, f.h, false);
+            cpu.setSource(f);
+        } else if (hadLyrics) cpu.setSource(lyricP == &proj ? frame : exp.f);
+        const bool words = !lyBatches.empty() || hadLyrics;
+        hadLyrics = !lyBatches.empty();
+        const bool animated = words || eff.glitch > 0 || eff.noise > 0 || eff.sparkle > 0 || eff.pulse > 0;
         Params cmp = eff, prev = lastParams;
         cmp.time = prev.time = 0;
         if (cpuNeedsRender || animated || std::memcmp(&cmp, &prev, sizeof(Params)) != 0) {
             cpu.render(eff, it->second);
+            drawLyricsCpu(lyBatches, false, cpu.canvas().data(), outW, outH, true);
             glBindTexture(GL_TEXTURE_2D, cpuTex);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, outW, outH, GL_RGBA, GL_UNSIGNED_BYTE, cpu.output().data());
@@ -253,6 +265,7 @@ void App::undo() {
     lastState = undoStack.back();
     undoStack.pop_back();
     restoreState(lastState);
+    if (!proj.empty()) writeTextFile(joinPath(configDir(), "autosave.smosh"), lastState);
 }
 void App::redo() {
     if (redoStack.empty()) { notify("Nothing to redo", 2); return; }
@@ -260,6 +273,7 @@ void App::redo() {
     lastState = redoStack.back();
     redoStack.pop_back();
     restoreState(lastState);
+    if (!proj.empty()) writeTextFile(joinPath(configDir(), "autosave.smosh"), lastState);
 }
 
 // Gives the player a private copy, so editing never races playback.
@@ -390,6 +404,7 @@ void App::stepExport() {   // a slice per UI frame keeps the window responsive
         eff = params; effLook = look;
         evalLook(exp.proj, t, eff, effLook);
         eff.time = float(stutterTime(t, stutterAt(exp.proj, t, params.stutter)));
+        lyricP = &exp.proj; lyricT = t;
         renderNow();
         if (exp.gif) exp.gifw.push(outputTopFirst().data());
         else {
@@ -407,6 +422,7 @@ void App::stepExport() {   // a slice per UI frame keeps the window responsive
 // ---------------------------------------------------------------------------
 void App::tickLive(double dt) {
     eff = params; effLook = look;
+    lyricP = &proj; lyricT = frameT;
     if (camOn()) {
         // Live stutter: a 30 Hz clock decides when to freeze the picture and the effect clock.
         stutterAcc += dt;
@@ -429,6 +445,7 @@ void App::tickLive(double dt) {
     range(a, b);
     player->tick(a, b, loop);
     if (player->poll(frame, frameT)) uploadFrame(frame);
+    lyricT = frameT;
     evalLook(proj, frameT, eff, effLook);
     // a photo keeps shimmering while paused; video effects are tied to the playhead
     eff.time = float(allStills() && !player->playing() ? effTime : stutterTime(frameT, stutterAt(proj, frameT, params.stutter)));

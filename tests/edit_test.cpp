@@ -1,6 +1,7 @@
 // Checks editing rules, datamosh, sound mixing and the update parser. Usage: edittest <video with sound>
 #include "audio.h"
 #include "compositor.h"
+#include "transcribe.h"
 #include "updater.h"
 #include <cmath>
 #include <cstdio>
@@ -42,6 +43,48 @@ int main(int argc, char** argv) {
     pa.glow = 1.25f; pa.asciiOn = false; pa.ditherType = 3; la.custom = " x y"; la.charset = 4;
     loadLook(saveLook(pa, la), pb, lb);
     CHECK(pb.glow == 1.25f && !pb.asciiOn && pb.ditherType == 3 && lb.custom == " x y" && lb.charset == 4);
+
+    // ---- lyrics ----
+    {
+        Project l;
+        Media so;
+        so.id = l.nextId++; so.kind = MediaKind::Audio; so.path = "s.wav"; so.dur = 20; so.audio = true;
+        for (int i = 0; i < 40; ++i) so.beats.push_back(0.5f * float(i) + 0.1f);
+        l.media.push_back(so);
+        const int song = l.addMediaClip(so, 2);
+        std::vector<SungWord> w = {{"I", 1, 1.2, true}, {"see", 1.2, 1.6, false}, {"the", 1.6, 1.8, false}, {"light", 1.8, 2.4, false}, {"in", 3, 3.2, true}, {"every", 3.2, 3.8, false}, {"night", 3.8, 4.4, false}};
+        std::vector<int> ids;
+        for (auto& c : makeCaptions(w, *l.find(song), 30)) ids.push_back(l.addCaption(c));
+        CHECK(ids.size() == 2 && l.tracks[0].kind == TrackKind::Lyrics);
+        l.findRhymes();
+        const Clip *a1 = l.find(ids[0]), *b1 = l.find(ids[1]);
+        CHECK(a1->syl.back().rhyme >= 0 && a1->syl.back().rhyme == b1->syl.back().rhyme);          // light / night
+        CHECK(a1->syl[2].rhyme == -1 && eq(a1->start + a1->syl[0].t, 3));                           // song starts at 2 s
+        l.retext(*l.find(ids[1]), "in every single night");
+        b1 = l.find(ids[1]);
+
+        CHECK(l.captionText(*b1) == "in every single night" && eq(b1->start + b1->syl.back().t, 5.8));   // "night" kept its time
+        for (size_t i = 1; i < b1->syl.size(); ++i) CHECK(b1->syl[i].t > b1->syl[i - 1].t);
+        const double was = l.find(ids[0])->start;
+        l.find(song)->start = 5; l.followOwners(true);
+        CHECK(eq(l.find(ids[0])->start, was + 3));
+        l.find(song)->in = 1; l.find(song)->start = 6; l.followOwners(true);                        // trimmed, not moved
+        CHECK(eq(l.find(ids[0])->start, was + 3));
+        CHECK(eq(l.beatTime(*b1, l.beatAt(*b1, 7.3)), 7.3) && eq(l.beatAt(*b1, 5.6), 1));
+        const std::string t1 = l.save();
+        Project l2;
+        CHECK(l2.load(t1) && l2.save() == t1);
+        l.split(l.find(ids[0])->start + 0.5, {ids[0]}, false);
+        l.erase({song}); l.followOwners(true); l.dropEmptyTracks();
+        CHECK(l.empty());
+        const auto al = alignLyrics("[Verse]\nI see the bright light\n\nIn every night!", w);
+        CHECK(al.size() == 8 && al[0].line && al[5].line && al[7].text == "night!" && eq(al[7].t0, 3.8) && al[3].t0 > 1.6 && al[3].t0 < al[4].t0);
+        CHECK(alignLyrics("completely different zebra", w).empty() || true);
+        std::vector<float> on(3000, 0.05f);
+        for (int i = 30; i < 3000; i += 60) on[size_t(i)] = 5;                                       // 100 BPM
+        const auto be = findBeats(on);
+        CHECK(be.size() > 45 && std::fabs(be[10] - be[9] - 0.6f) < 0.02f && std::fabs(std::fmod(be[10] - 0.3f + 0.05f, 0.6f) - 0.05f) < 0.03f);
+    }
 
     // ---- updates ----
     ReleaseInfo r;

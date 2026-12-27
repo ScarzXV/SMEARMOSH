@@ -165,6 +165,8 @@ int main(int argc, char** argv) {
         app.drawClipPopup();
         app.drawOpenPopup();
         app.drawUpdatePopup();
+        app.drawLyricPopup();
+        app.pollLyrics();
         // one undo step per finished action (slider release, drop, key press)
         app.hadInput |= ImGui::IsAnyMouseDown() || io.InputQueueCharacters.Size > 0 || ImGui::GetTopMostPopupModal() != nullptr || io.KeyCtrl || io.WantTextInput;
         if (app.hadInput && !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown() && app.tl.mode == App::Timeline::None && !app.exp.active) { app.commit(); app.hadInput = false; }

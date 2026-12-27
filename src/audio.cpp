@@ -134,7 +134,7 @@ void Mixer::mix(const Project& p, double t, float* out, int n) {
     const double t1 = t + double(n) / kRate;
     ++tick_;
     for (auto& tr : p.tracks) {
-        if (tr.kind == TrackKind::Fx || tr.muted) continue;
+        if (tr.kind == TrackKind::Fx || tr.kind == TrackKind::Lyrics || tr.muted) continue;
         for (auto& c : tr.clips) {
             if (c.off || c.muted || c.volume <= 0 || c.end() <= t || c.start >= t1) continue;
             const Media* m = p.findMedia(c.media);

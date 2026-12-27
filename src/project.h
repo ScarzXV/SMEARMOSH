@@ -1,13 +1,14 @@
 #pragma once
 // The edit: media, tracks, clips and timed effect blocks. Plain data + editing operations, no UI.
 #include "common.h"
+#include "lyric_style.h"
 #include <set>
 #include <string>
 #include <vector>
 
 namespace sm {
 
-enum class TrackKind : int { Fx = 0, Video, Audio };
+enum class TrackKind : int { Fx = 0, Video, Audio, Lyrics };
 enum class MediaKind : int { Image = 0, Video, Audio };
 
 enum class FxType : int {
@@ -32,6 +33,17 @@ struct Media {
     double dur = 0, fps = 0;
     int w = 0, h = 0;
     bool audio = false;
+    std::vector<float> beats;    // seconds into the file; found when lyrics are made
+};
+
+// One sung syllable. Times count from the caption's own zero, which is clip.start - clip.in.
+struct Syl {
+    double t = 0, dur = 0.2;
+    bool word = true;            // first syllable of a word
+    int rhyme = -1;              // color group, -1 = none
+    bool fixed = false;          // rhyme color picked by hand
+    bool key = false;            // key word: drawn larger
+    std::string text;
 };
 
 struct Clip {
@@ -51,6 +63,12 @@ struct Clip {
     float ink[3] = {0.94f, 0.71f, 1.0f};
     bool asTyped = false;
     std::string text;            // ascii: custom characters
+    // captions
+    std::vector<Syl> syl;
+    int style = 0;               // index into Project::styles
+    int owner = 0;               // the sound clip these words came from
+    double anchor = 0;           // where that clip's file zero sat on the timeline when last checked
+    bool caption() const { return !syl.empty(); }
     double end() const { return start + dur; }
     bool covers(double t) const { return t >= start - 1e-6 && t < start + dur - 1e-6; }
     float fade(double t) const;  // 0..1 envelope from fadeIn / fadeOut
@@ -70,7 +88,8 @@ struct Project {
     int fps = 30, nextId = 1;
     std::vector<Media> media;
     std::vector<double> markers;
-    std::vector<Track> tracks;   // top to bottom: effects, overlays, main video, audio
+    std::vector<LyricStyle> styles{1};   // [0] = shared by all captions
+    std::vector<Track> tracks;   // top to bottom: lyrics, effects, overlays, main video, audio
 
     Project();
     bool empty() const;          // no clips at all
@@ -95,6 +114,16 @@ struct Project {
     void packMain(bool link);
     void insertMain(const Clip& c, double at, bool link);   // magnetic insert at the nearest cut
     void moveMain(int id, double at, bool link);            // magnetic reorder
+    int addCaption(const Clip& c, int track = -1);
+    // Captions stay on their song when it moves. link = false only updates the bookkeeping.
+    void followOwners(bool link, const std::set<int>& movedToo = {});
+    void rescaleCaptions(int owner, double oldZero, double oldSpeed);   // the song changed speed
+    void findRhymes();           // colors rhyming syllables that sit close together
+    std::string captionText(const Clip& c) const;
+    void retext(Clip& c, const std::string& line);   // new words, keeping the timing of the ones that stayed
+    // Beat position (whole number = on a beat) for a caption at time t; 120 BPM if the song has no beats.
+    double beatAt(const Clip& c, double t) const;
+    double beatTime(const Clip& c, double beat) const;
     void sortAll();
     void dropEmptyTracks();
     // text form (project files, undo, autosave)

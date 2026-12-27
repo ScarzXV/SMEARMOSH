@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <vector>
 
 extern "C" {
 #include <libavutil/mem.h>
@@ -108,10 +109,8 @@ bool parseRelease(const std::string& json, ReleaseInfo& r) {
     return ok && !r.version.empty();
 }
 
-// Streams an https URL into `sink`. Returns the HTTP status, 0 if there was no answer.
-using Sink = std::function<bool(const void*, size_t, double)>;   // data, size, total (0 = unknown)
 #if defined(_WIN32)
-static int httpGet(const std::string& url, const Sink& sink) {
+int httpGet(const std::string& url, const HttpSink& sink, int64_t from) {
     auto wide = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };   // URLs are ASCII
     const std::wstring u = wide(url);
     URL_COMPONENTS c{};
@@ -121,11 +120,13 @@ static int httpGet(const std::string& url, const Sink& sink) {
     c.lpszUrlPath = path; c.dwUrlPathLength = 4096;
     if (!WinHttpCrackUrl(u.c_str(), 0, 0, &c) || c.nScheme != INTERNET_SCHEME_HTTPS) return 0;
     int status = 0;
+    std::wstring head = L"Accept: application/vnd.github+json, */*\r\n";
+    if (from > 0) head += L"Range: bytes=" + std::to_wstring(from) + L"-\r\n";
     HINTERNET s = WinHttpOpen(wide(httpUserAgent()).c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!s) s = WinHttpOpen(wide(httpUserAgent()).c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
     HINTERNET n = s ? WinHttpConnect(s, host, c.nPort, 0) : nullptr;
     HINTERNET r = n ? WinHttpOpenRequest(n, L"GET", path, nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
-    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json, */*\r\n", DWORD(-1), nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
+    if (r && WinHttpSendRequest(r, head.c_str(), DWORD(-1), nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
         DWORD v = 0, sz = sizeof v;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &v, &sz, nullptr);
         status = int(v);
@@ -137,7 +138,7 @@ static int httpGet(const std::string& url, const Sink& sink) {
             DWORD got = 0;
             if (!WinHttpReadData(r, &b[0], DWORD(b.size()), &got)) { status = 0; break; }
             if (!got) break;
-            if (status == 200 && !sink(b.data(), got, len)) { status = 0; break; }
+            if ((status == 200 || status == 206) && !sink(b.data(), got, len)) { status = 0; break; }
         }
     }
     if (r) WinHttpCloseHandle(r);
@@ -146,18 +147,21 @@ static int httpGet(const std::string& url, const Sink& sink) {
     return status;
 }
 #else
-static int httpGet(const std::string& url, const Sink& sink) {
+int httpGet(const std::string& url, const HttpSink& sink, int64_t from) {
     if (url.find('\'') != std::string::npos) return 0;
-    FILE* f = popen(("curl -sL --proto '=https' --max-time 600 -A '" + httpUserAgent() + "' -w '\\n%{http_code}' '" + url + "' 2>/dev/null").c_str(), "r");
+    FILE* f = popen(("curl -sL --fail --proto '=https' --max-time 7200 -A '" + httpUserAgent() + "' " +
+                     (from > 0 ? "-H 'Range: bytes=" + std::to_string(from) + "-' " : "") + "-w '%{http_code}' '" + url + "' 2>/dev/null").c_str(), "r");
     if (!f) return 0;
-    std::string all;
-    char b[65536];
-    for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) all.append(b, n);
-    pclose(f);
-    const size_t k = all.rfind('\n');
-    if (k == std::string::npos) return 0;
-    const int st = std::atoi(all.c_str() + k + 1);
-    return st == 200 && !sink(all.data(), k, double(k)) ? 0 : st;
+    std::string tail;   // the last 3 bytes are the status, not data
+    std::vector<char> b(65536);
+    bool ok = true;
+    for (size_t n; ok && (n = fread(b.data(), 1, b.size(), f)) > 0;) {
+        tail.append(b.data(), n);
+        if (tail.size() > 3) { ok = sink(tail.data(), tail.size() - 3, 0); tail.erase(0, tail.size() - 3); }
+    }
+    const int rc = pclose(f);
+    const int st = std::atoi(tail.c_str());
+    return ok && (rc == 0 || st >= 400) ? st : 0;
 }
 #endif
 

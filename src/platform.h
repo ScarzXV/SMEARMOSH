@@ -13,6 +13,9 @@ bool readTextFile(const std::string& path, std::string& out);
 bool writeTextFile(const std::string& path, const std::string& text);   // replaces the file in one step
 bool fileExists(const std::string& path);
 void removeFile(const std::string& path);
+bool renameFile(const std::string& from, const std::string& to);
+bool copyFileTo(const std::string& from, const std::string& to);
+std::vector<std::string> openFontDialog();
 std::vector<std::string> listFiles(const std::string& dir, const char* ext);
 // Runs the downloaded installer (asks for admin) and tells it to reopen SMEARMOSH when done.
 bool runInstaller(const std::string& setupExe, std::string& err);

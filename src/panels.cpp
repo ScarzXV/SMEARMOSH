@@ -546,7 +546,7 @@ void App::tabSettings() {
         {"I / O / X", "In, Out, clear range"}, {"Ctrl+R", "Speed"}, {"Ctrl+Shift+S", "Separate the sound"},
         {"Ctrl+wheel", "Zoom the timeline"}, {"Ctrl +  -", "Zoom the timeline"}, {"Shift+Z", "Fit the timeline"},
         {"Ctrl+O / I", "Open / import"}, {"Ctrl+E", "Export"}, {"Ctrl+S", "Save PNG"}, {"Ctrl+Shift+R", "Record"},
-        {"Ctrl+K", "Clip"}, {"F", "Fit the preview"}};
+        {"T", "Tap a syllable (lyrics)"}, {"Ctrl+K", "Clip"}, {"F", "Fit the preview"}};
     if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthFixed, 118 * uiScale);
         ImGui::TableSetupColumn("d");
@@ -564,10 +564,10 @@ void App::drawSidePanel(float x, float y, float w, float h) {
     ImGui::SetNextWindowSize(ImVec2(w, h));
     ImGui::Begin("##side", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PushFont(ui::gSmallFont);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5 * uiScale, 6 * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * uiScale, 6 * uiScale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(2 * uiScale, 4 * uiScale));
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
-        const char* names[] = {"MEDIA", "TIMED FX", "STYLE", "EFFECTS", "OUTPUT", "SETTINGS"};
+        const char* names[] = {"MEDIA", "LYRICS", "TIMED FX", "STYLE", "EFFECTS", "OUTPUT", "SETTINGS"};
         for (int i = 0; i < TabCount; ++i) {
             ImGuiTabItemFlags f = (forceTab == i) ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(names[i], nullptr, f)) {
@@ -578,6 +578,7 @@ void App::drawSidePanel(float x, float y, float w, float h) {
                 ImGui::PopFont();
                 switch (i) {
                     case TabMedia: tabMedia(); break;
+                    case TabLyrics: tabLyrics(); break;
                     case TabTimed: tabTimed(); break;
                     case TabStyle: tabStyle(); break;
                     case TabEffects: tabEffects(); break;

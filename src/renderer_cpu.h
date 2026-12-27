@@ -16,6 +16,7 @@ public:
     void setSource(const Frame& src);
     void render(const Params& p, const GlyphSet& glyphs);
     const std::vector<uint8_t>& output() const { return out_; }
+    std::vector<uint8_t>& canvas() { return out_; }   // for drawing on top after render()
     int width() const { return w_; }
     int height() const { return h_; }
     bool hasSource() const { return sw_ > 0; }

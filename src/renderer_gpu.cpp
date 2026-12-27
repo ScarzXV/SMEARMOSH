@@ -37,7 +37,14 @@ vec3 hueRotate(vec3 c, float deg) {
 }
 )";
 
+static const char* kFragCopy = R"(
+uniform sampler2D uSrc;
+uniform vec4 uRect;
+void main() { vec4 c = texture(uSrc, (gl_FragCoord.xy - uRect.xy) / uRect.zw); fragColor = vec4(c.rgb * c.a, c.a); }
+)";
+
 static const char* kFragA = R"(
+uniform int uPre;
 uniform sampler2D uSrc;
 uniform vec2 uSize;
 uniform float uTime, uBright, uContrast, uGamma, uSat, uLumLo, uLumHi, uThresh, uNoise, uGlitch, uPulse, uBpm;
@@ -67,7 +74,7 @@ void main() {
     }
     if (uThresh > 0.0 && luma(c) < uThresh) c = vec3(0.0);
     float al = texture(uSrc, uv).a;               // 0 where the timeline has no picture
-    fragColor = vec4(c * al, al);
+    fragColor = vec4(uPre == 1 ? c : c * al, al);
 }
 )";
 
@@ -296,6 +303,8 @@ bool GpuRenderer::init(int outW, int outH, std::string& err) {
     progB_ = link(kFragB, err); if (!progB_) return false;
     progC_ = link(kFragC, err); if (!progC_) return false;
     progD_ = link(kFragD, err); if (!progD_) return false;
+    progCopy_ = link(kFragCopy, err); if (!progCopy_) return false;
+    if (!lyr_.init(err)) return false;
     glGenVertexArrays(1, &vao_);
     glGenTextures(1, &glyphTex_);
     glGenTextures(1, &srcTex_);
@@ -350,14 +359,12 @@ void GpuRenderer::upload(const Frame& src) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         srcW_ = src.w; srcH_ = src.h;
-        makeTarget(a_, srcW_, srcH_, true);
-        makeTarget(b_, srcW_, srcH_, true);
     } else {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, src.w, src.h, GL_RGBA, GL_UNSIGNED_BYTE, src.rgba.data());
     }
 }
 
-void GpuRenderer::render(const Params& p, const GlyphSet& g) {
+void GpuRenderer::render(const Params& p, const GlyphSet& g, const std::vector<LyBatch>& lyrics) {
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
@@ -377,17 +384,46 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
         glViewport(0, 0, w_, h_);
         glClearColor(p.bg[0], p.bg[1], p.bg[2], 1);
         glClear(GL_COLOR_BUFFER_BIT);
+        lyr_.draw(lyrics, false, w_, h_, true);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return;
     }
     auto U = [](unsigned prog, const char* n) { return glGetUniformLocation(prog, n); };
     glActiveTexture(GL_TEXTURE0);
 
+    // Lyrics that belong to the picture go in first, on a copy framed like the output.
+    bool under = false;
+    for (auto& b : lyrics) under |= b.under;
+    unsigned srcTex = srcTex_;
+    int sw = srcW_, sh = srcH_;
+    if (under) {
+        makeTarget(canvas_, w_, h_, false);
+        glBindFramebuffer(GL_FRAMEBUFFER, canvas_.fbo);
+        glViewport(0, 0, w_, h_);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        const FitRect r = fitRect(srcW_, srcH_, w_, h_, p.fill != 0);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(int(r.x), int(r.y), int(r.w + 0.5f), int(r.h + 0.5f));
+        glUseProgram(progCopy_);
+        glBindTexture(GL_TEXTURE_2D, srcTex_);
+        glUniform1i(U(progCopy_, "uSrc"), 0);
+        glUniform4f(U(progCopy_, "uRect"), r.x, r.y, r.w, r.h);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_SCISSOR_TEST);
+        lyr_.draw(lyrics, true, w_, h_, false);
+        glBindVertexArray(vao_);
+        srcTex = canvas_.tex; sw = w_; sh = h_;
+    }
+    makeTarget(a_, sw, sh, true);
+    makeTarget(b_, sw, sh, true);
+
     // ---- A ----
     glBindFramebuffer(GL_FRAMEBUFFER, a_.fbo);
     glViewport(0, 0, a_.w, a_.h);
     glUseProgram(progA_);
-    glBindTexture(GL_TEXTURE_2D, srcTex_);
+    glBindTexture(GL_TEXTURE_2D, srcTex);
+    glUniform1i(U(progA_, "uPre"), under ? 1 : 0);
     glUniform1i(U(progA_, "uSrc"), 0);
     glUniform2f(U(progA_, "uSize"), float(a_.w), float(a_.h));
     glUniform1f(U(progA_, "uTime"), p.time);
@@ -431,7 +467,7 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1i(U(progC_, "uB"), 0);
     glUniform1i(U(progC_, "uGlyphs"), 1);
     glUniform2f(U(progC_, "uOut"), float(w_), float(h_));
-    glUniform2f(U(progC_, "uSrcSize"), float(srcW_), float(srcH_));
+    glUniform2f(U(progC_, "uSrcSize"), float(sw), float(sh));
     glUniform2f(U(progC_, "uBSize"), float(b_.w), float(b_.h));
     glUniform1i(U(progC_, "uFill"), p.fill);
     glUniform1i(U(progC_, "uAscii"), p.asciiOn ? 1 : 0);
@@ -471,6 +507,7 @@ void GpuRenderer::render(const Params& p, const GlyphSet& g) {
     glUniform1i(U(progD_, "uPulseShape"), p.pulseShape);
     glUniform1f(U(progD_, "uHue"), p.hueShift);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    lyr_.draw(lyrics, false, w_, h_, true);
 
     glBindVertexArray(0);
     glActiveTexture(GL_TEXTURE0);

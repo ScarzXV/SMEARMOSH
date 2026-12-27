@@ -1,4 +1,5 @@
 #include "project.h"
+#include "phonetics.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -62,7 +63,7 @@ bool Project::empty() const {
 double Project::duration() const {
     // Effect blocks don't make the video longer; media does.
     double d = 0;
-    for (auto& t : tracks) if (t.kind != TrackKind::Fx) for (auto& c : t.clips) d = std::max(d, c.end());
+    for (auto& t : tracks) if (t.kind == TrackKind::Video || t.kind == TrackKind::Audio) for (auto& c : t.clips) d = std::max(d, c.end());
     return d;
 }
 int Project::mainTrack() const {
@@ -92,7 +93,8 @@ int Project::addTrack(TrackKind k) {
     t.kind = k;
     size_t at = 0;
     if (k == TrackKind::Audio) at = tracks.size();
-    else if (k == TrackKind::Video) while (at < tracks.size() && tracks[at].kind == TrackKind::Fx) ++at;
+    else if (k == TrackKind::Fx) while (at < tracks.size() && tracks[at].kind == TrackKind::Lyrics) ++at;
+    else if (k == TrackKind::Video) while (at < tracks.size() && (tracks[at].kind == TrackKind::Fx || tracks[at].kind == TrackKind::Lyrics)) ++at;
     tracks.insert(tracks.begin() + at, t);
     return int(at);
 }
@@ -178,6 +180,7 @@ void Project::split(double t, const std::set<int>& ids, bool all, std::set<int>*
             c.dur = t - c.start;
             c.fadeOut = 0;
             if (made) made->insert(r.id);
+            if (c.media) for (auto& q : tracks) for (auto& o : q.clips) if (o.caption() && o.owner == c.id && o.start >= t - 1e-6) o.owner = r.id;
             tr.clips.insert(tr.clips.begin() + i + 1, r);
             ++i;
         }
@@ -190,7 +193,7 @@ void Project::trimTo(double t, const std::set<int>& ids, bool left) {
         if (tr.locked) continue;
         for (auto& c : tr.clips) {
             if (!ids.count(c.id) || t <= c.start + 1e-6 || t >= c.end() - 1e-6) continue;
-            if (left) { double d = t - c.start; c.in += c.media ? d * c.speed : 0; c.start = t; c.dur -= d; }
+            if (left) { double d = t - c.start; c.in += c.media || c.caption() ? d * c.speed : 0; c.start = t; c.dur -= d; }
             else c.dur = t - c.start;
         }
     }
@@ -212,7 +215,7 @@ void Project::packMain(bool link) {
         for (auto& t : tracks) {
             if (&t == &m || t.locked) continue;
             for (auto& c : t.clips)
-                for (auto& v : mv) if (c.start >= v.a - 1e-6 && c.start < v.b - 1e-6) { c.start = std::max(0.0, c.start + v.d); break; }
+                if (!(c.caption() && c.owner)) for (auto& v : mv) if (c.start >= v.a - 1e-6 && c.start < v.b - 1e-6) { c.start = std::max(0.0, c.start + v.d); break; }
             std::stable_sort(t.clips.begin(), t.clips.end(), [](const Clip& a, const Clip& b) { return a.start < b.start; });
             for (size_t i = 1; i < t.clips.size(); ++i) t.clips[i].start = std::max(t.clips[i].start, t.clips[i - 1].end());
         }
@@ -227,7 +230,7 @@ void Project::insertMain(const Clip& c, double at, bool link) {
     if (link && i < v.size())
         for (auto& t : tracks)
             if (&t.clips != &v && !t.locked)
-                for (auto& o : t.clips) if (o.start >= n.start - 1e-6) o.start += n.dur;
+                for (auto& o : t.clips) if (o.start >= n.start - 1e-6 && !(o.caption() && o.owner)) o.start += n.dur;
     for (size_t k = i; k < v.size(); ++k) v[k].start += n.dur;
     v.insert(v.begin() + i, n);
 }
@@ -242,7 +245,7 @@ void Project::moveMain(int id, double at, bool link) {
     if (link)
         for (int i = 0; i < int(tracks.size()); ++i)
             if (i != ti && !tracks[i].locked)
-                for (auto& o : tracks[i].clips) if (o.start >= c.start - 1e-6 && o.start < c.end() - 1e-6) riders.push_back({o.id, o.start - c.start});
+                for (auto& o : tracks[i].clips) if (o.start >= c.start - 1e-6 && o.start < c.end() - 1e-6 && !(o.caption() && o.owner)) riders.push_back({o.id, o.start - c.start});
     erase({id});
     packMain(link);
     insertMain(c, at, link);
@@ -268,9 +271,19 @@ std::string Project::save() const {
     std::snprintf(b, sizeof b, "SMEARMOSH-PROJECT 1\nproject %d %d\n", fps, nextId);
     o += b;
     for (double t : markers) { std::snprintf(b, sizeof b, "marker %.6f\n", t); o += b; }
+    for (size_t i = 0; i < styles.size(); ++i) {
+        std::snprintf(b, sizeof b, "style %d ", int(i));
+        o += saveStyle(styles[i], b);
+    }
     for (auto& m : media) {
         std::snprintf(b, sizeof b, "media %d %d %.6f %.4f %d %d %d ", m.id, int(m.kind), m.dur, m.fps, m.w, m.h, int(m.audio));
         o += b; o += m.path; o += "\n";
+        if (!m.beats.empty()) {
+            std::snprintf(b, sizeof b, "beats %d", m.id);
+            o += b;
+            for (float t : m.beats) { std::snprintf(b, sizeof b, " %.3f", t); o += b; }
+            o += "\n";
+        }
     }
     for (auto& t : tracks) {
         std::snprintf(b, sizeof b, "track %d %d %d %d %d\n", t.id, int(t.kind), int(t.muted), int(t.hidden), int(t.locked));
@@ -282,6 +295,13 @@ std::string Project::save() const {
                 c.scale, c.x, c.y, c.opacity, c.blend, c.p[0], c.p[1], c.p[2], c.p[3], c.mode, c.colorMode,
                 c.ink[0], c.ink[1], c.ink[2], int(c.asTyped));
             o += b; o += c.text; o += "\n";
+            if (!c.caption()) continue;
+            std::snprintf(b, sizeof b, "cap %d %d %.6f\n", c.style, c.owner, c.anchor);
+            o += b;
+            for (auto& y : c.syl) {
+                std::snprintf(b, sizeof b, "syl %.4f %.4f %d %d ", y.t, y.dur, int(y.word) | int(y.fixed) << 1 | int(y.key) << 2, y.rhyme);
+                o += b; o += y.text; o += "\n";
+            }
         }
     }
     return o;
@@ -308,6 +328,28 @@ bool Project::load(const std::string& s) {
             n.fps = std::clamp(n.fps, 1, 60);
         } else if (!std::strncmp(l, "marker ", 7)) {
             n.markers.push_back(std::max(0.0, std::atof(l + 7)));
+        } else if (!std::strncmp(l, "style ", 6)) {
+            int i = 0;
+            if (std::sscanf(l + 6, "%d%n", &i, &used) != 1 || i < 0 || i > 2000) return false;
+            if (int(n.styles.size()) <= i) n.styles.resize(size_t(i) + 1);
+            if (line.size() > size_t(6 + used + 1)) loadStyleLine(n.styles[size_t(i)], line.substr(6 + used + 1));
+        } else if (!std::strncmp(l, "beats ", 6)) {
+            char* e = nullptr;
+            const int id = int(std::strtol(l + 6, &e, 10));
+            for (auto& m : n.media) if (m.id == id)
+                for (;;) { char* q = nullptr; const float v = std::strtof(e, &q); if (q == e) break; if (m.beats.empty() || v > m.beats.back()) m.beats.push_back(v); e = q; }
+        } else if (!std::strncmp(l, "cap ", 4)) {
+            if (n.tracks.empty() || n.tracks.back().clips.empty()) return false;
+            Clip& c = n.tracks.back().clips.back();
+            if (std::sscanf(l + 4, "%d %d %lf", &c.style, &c.owner, &c.anchor) != 3) return false;
+        } else if (!std::strncmp(l, "syl ", 4)) {
+            if (n.tracks.empty() || n.tracks.back().clips.empty()) return false;
+            Syl y;
+            int fl = 0;
+            if (std::sscanf(l + 4, "%lf %lf %d %d%n", &y.t, &y.dur, &fl, &y.rhyme, &used) != 4) return false;
+            y.word = fl & 1; y.fixed = fl & 2; y.key = fl & 4;
+            y.text = line.size() > size_t(4 + used + 1) ? line.substr(4 + used + 1) : "";
+            n.tracks.back().clips.back().syl.push_back(y);
         } else if (!std::strncmp(l, "media ", 6)) {
             Media m;
             int k = 0, a = 0;
@@ -322,7 +364,7 @@ bool Project::load(const std::string& s) {
             Track t;
             int k = 0, a = 0, h = 0, q = 0;
             if (std::sscanf(l + 6, "%d %d %d %d %d", &t.id, &k, &a, &h, &q) != 5) return false;
-            t.kind = TrackKind(std::clamp(k, 0, 2)); t.muted = a; t.hidden = h; t.locked = q;
+            t.kind = TrackKind(std::clamp(k, 0, 3)); t.muted = a; t.hidden = h; t.locked = q;
             maxId = std::max(maxId, t.id);
             n.tracks.push_back(t);
         } else if (!std::strncmp(l, "clip ", 5)) {
@@ -333,7 +375,7 @@ bool Project::load(const std::string& s) {
                 &c.id, &c.media, &fx, &c.start, &c.dur, &c.in, &c.speed, &c.volume, &off, &mu, &c.fadeIn, &c.fadeOut,
                 &c.scale, &c.x, &c.y, &c.opacity, &c.blend, &c.p[0], &c.p[1], &c.p[2], &c.p[3], &c.mode, &c.colorMode,
                 &c.ink[0], &c.ink[1], &c.ink[2], &ty, &used);
-            if (r != 27 || !(c.dur > 0) || !(c.start >= 0) || !(c.speed > 0)) return false;
+            if (r != 27 || !(c.dur > 0) || !(c.start > -1e6) || !(c.speed > 0)) return false;
             c.fx = FxType(std::clamp(fx, 0, int(FxType::Count) - 1));
             c.off = off; c.muted = mu; c.asTyped = ty;
             c.text = line.size() > size_t(5 + used + 1) ? line.substr(5 + used + 1) : "";
@@ -344,6 +386,7 @@ bool Project::load(const std::string& s) {
     bool video = false;
     for (auto& t : n.tracks) video |= t.kind == TrackKind::Video;
     if (!video) n.addTrack(TrackKind::Video);
+    for (auto& t : n.tracks) for (auto& c : t.clips) c.style = std::clamp(c.style, 0, int(n.styles.size()) - 1);
     n.nextId = std::max(n.nextId, maxId + 1);
     *this = n;
     return true;
@@ -375,6 +418,225 @@ void loadLook(const std::string& s, Params& p, Look& l) {
         auto it = v.find(n);
         if (it != v.end()) x = static_cast<std::decay_t<decltype(x)>>(it->second);
     });
+}
+
+// ---------------------------------------------------------------------------
+// Lyrics
+std::string saveStyle(const LyricStyle& s, const std::string& prefix) {
+    std::ostringstream o;
+    visitStyle(s, [&](const char* n, auto& v) { o << prefix << n << " " << v << "\n"; });
+    return o.str();
+}
+void loadStyleLine(LyricStyle& s, const std::string& nv) {
+    const size_t k = nv.find(' ');
+    if (k == std::string::npos) return;
+    const std::string name = nv.substr(0, k), val = nv.substr(k + 1);
+    visitStyle(s, [&](const char* n, auto& v) {
+        if (name != n) return;
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, std::string>) v = val;
+        else v = static_cast<T>(std::atof(val.c_str()));
+    });
+}
+void loadStyle(const std::string& text, LyricStyle& s) {
+    std::istringstream f(text);
+    for (std::string l; std::getline(f, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (l.rfind("ly ", 0) == 0) loadStyleLine(s, l.substr(3));
+    }
+}
+
+static double fileZero(const Clip& c) { return c.start - c.in / c.speed; }
+
+int Project::addCaption(const Clip& in, int track) {
+    Clip c = in;
+    c.id = nextId++;
+    if (const Clip* o = find(c.owner)) c.anchor = fileZero(*o);
+    if (track >= 0 && tracks[track].kind != TrackKind::Lyrics) track = -1;
+    place(c, TrackKind::Lyrics, track);
+    return c.id;
+}
+
+void Project::followOwners(bool link, const std::set<int>& movedToo) {
+    bool moved = false;
+    if (link)   // words go when their song goes
+        for (auto& tr : tracks)
+            if (tr.kind == TrackKind::Lyrics && !tr.locked)
+                tr.clips.erase(std::remove_if(tr.clips.begin(), tr.clips.end(), [&](const Clip& c) { return c.owner && !find(c.owner); }), tr.clips.end());
+    for (auto& tr : tracks)
+        for (auto& c : tr.clips) {
+            if (!c.caption() || !c.owner) continue;
+            const Clip* o = find(c.owner);
+            if (!o) continue;
+            const double z = fileZero(*o), d = z - c.anchor;
+            if (std::fabs(d) < 1e-6) continue;
+            if (link && !tr.locked && !movedToo.count(c.id)) { c.start += d; moved = true; }
+            c.anchor = z;
+        }
+    if (moved) sortAll();
+}
+
+void Project::rescaleCaptions(int owner, double oldZero, double oldSpeed) {
+    const Clip* o = find(owner);
+    if (!o) return;
+    const double z = fileZero(*o), k = oldSpeed / o->speed;
+    for (auto& tr : tracks)
+        for (auto& c : tr.clips) {
+            if (!c.caption() || c.owner != owner) continue;
+            c.start = z + (c.start - oldZero) * k;
+            c.dur = std::max(frame(), c.dur * k);
+            c.in *= k;
+            for (auto& y : c.syl) { y.t *= k; y.dur *= k; }
+            c.anchor = z;
+        }
+}
+
+std::string Project::captionText(const Clip& c) const {
+    std::string s;
+    for (auto& y : c.syl) { if (y.word && !s.empty()) s += ' '; s += y.text; }
+    return s;
+}
+
+void Project::findRhymes() {
+    struct Ref { Syl* s; int line; std::string word, key; };
+    std::vector<Clip*> caps;
+    for (auto& t : tracks) for (auto& c : t.clips) if (c.caption()) caps.push_back(&c);
+    std::sort(caps.begin(), caps.end(), [](Clip* a, Clip* b) { return a->start < b->start; });
+    std::vector<Ref> r;
+    for (size_t li = 0; li < caps.size(); ++li) {
+        Clip& c = *caps[li];
+        const bool loose = styles[size_t(c.style)].rhymeLoose;
+        for (size_t i = 0; i < c.syl.size();) {
+            size_t e = i + 1;
+            std::string w = c.syl[i].text;
+            while (e < c.syl.size() && !c.syl[e].word) w += (c.syl[e++].text);
+            // cut again from the spelling: hand-edited syllables may not match the dictionary's
+            std::string cut;
+            for (size_t k = i; k < e; ++k) cut += (k > i ? "|" : "") + c.syl[k].text;
+            std::vector<Phon> ph = syllabify(w);
+            if (ph.size() != e - i) ph = syllabify(cut);
+            for (size_t k = i; k < e; ++k) {
+                std::string key;
+                if (k - i < ph.size()) key = loose ? ph[k - i].loose : ph[k - i].tight;
+                while (key.size() > 2 && key.back() == 's') key.pop_back();   // chain / chains
+                if (!c.syl[k].fixed) c.syl[k].rhyme = -1;
+                r.push_back({&c.syl[k], int(li), plainWord(w), key});
+            }
+            i = e;
+        }
+    }
+    // Same sound again within two lines joins the group; a repeat of the same word alone is no rhyme.
+    struct Run { std::vector<size_t> at; int line; };
+    std::map<std::string, Run> open;
+    std::vector<std::vector<size_t>> groups;
+    auto close = [&](Run& g) {
+        std::set<std::string> words;
+        for (size_t i : g.at) words.insert(r[i].word);
+        if (words.size() > 1) groups.push_back(g.at);
+    };
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].key.empty()) continue;
+        Run& g = open[r[i].key];
+        if (!g.at.empty() && r[i].line - g.line > 2) { close(g); g.at.clear(); }
+        g.at.push_back(i);
+        g.line = r[i].line;
+    }
+    for (auto& g : open) close(g.second);
+    std::sort(groups.begin(), groups.end(), [](auto& a, auto& b) { return a[0] < b[0]; });
+    int next = 0;
+    for (auto& g : groups) { for (size_t i : g) if (!r[i].s->fixed) r[i].s->rhyme = next; next = (next + 1) % 8; }
+}
+
+void Project::retext(Clip& c, const std::string& line) {
+    struct W { std::string plain, raw; double t, e; std::vector<Syl> syl; };
+    std::vector<W> old;
+    for (auto& y : c.syl) {
+        if (y.word || old.empty()) old.push_back({"", "", y.t, y.t, {}});
+        old.back().raw += y.text; old.back().e = y.t + y.dur; old.back().syl.push_back(y);
+    }
+    for (auto& w : old) w.plain = plainWord(w.raw);
+    const std::vector<std::string> words = splitWords(line);
+    if (words.empty()) return;
+    // line the two versions up (edit distance with word likeness)
+    const size_t n = words.size(), m = old.size();
+    std::vector<std::vector<float>> d(n + 1, std::vector<float>(m + 1));
+    std::vector<std::string> pl(n);
+    for (size_t i = 0; i < n; ++i) { for (char ch : words[i]) if (ch != '|') pl[i] += ch; pl[i] = plainWord(pl[i]); }
+    for (size_t i = 0; i <= n; ++i) for (size_t j = 0; j <= m; ++j) {
+        if (!i || !j) { d[i][j] = float(i + j); continue; }
+        d[i][j] = std::min({d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (1 - wordLikeness(pl[i - 1], old[j - 1].plain)) * 1.5f});
+    }
+    std::vector<int> hit(n, -1);
+    for (size_t i = n, j = m; i > 0 && j > 0;) {
+        if (d[i][j] >= d[i - 1][j] + 0.999f) --i;
+        else if (d[i][j] >= d[i][j - 1] + 0.999f) --j;
+        else { hit[--i] = int(--j); }
+    }
+    std::vector<Syl> out;
+    const double from = old.front().t, to = std::max(from + 0.2, old.back().e);
+    for (size_t i = 0; i < n;) {
+        if (hit[i] >= 0) {
+            const W& o = old[size_t(hit[i])];
+            const bool same = o.plain == pl[i] && words[i].find('|') == std::string::npos;
+            std::vector<Phon> ph = syllabify(words[i]);
+            if (same && ph.size() != o.syl.size()) {   // only the spelling changed: keep hand-made cuts when possible
+                if (o.raw == words[i]) { out.insert(out.end(), o.syl.begin(), o.syl.end()); ++i; continue; }
+            }
+            float sum = 0;
+            for (auto& p : ph) sum += p.weight;
+            double t = o.t;
+            for (size_t k = 0; k < ph.size(); ++k) {
+                Syl y;
+                y.word = k == 0; y.text = ph[k].text; y.key = o.syl[0].key;
+                if (ph.size() == o.syl.size()) { y.t = o.syl[k].t; y.dur = o.syl[k].dur; if (same) { y.rhyme = o.syl[k].rhyme; y.fixed = o.syl[k].fixed; } }
+                else { y.dur = (o.e - o.t) * ph[k].weight / sum; y.t = t; t += y.dur; }
+                out.push_back(y);
+            }
+            ++i;
+            continue;
+        }
+        size_t e = i;   // new words: share the gap between their neighbours
+        while (e < n && hit[e] < 0) ++e;
+        double a = i ? out.back().t + out.back().dur : from, b = e < n ? old[size_t(hit[e])].t : to;
+        std::vector<std::vector<Phon>> ph;
+        float sum = 0;
+        for (size_t k = i; k < e; ++k) { ph.push_back(syllabify(words[k])); for (auto& p : ph.back()) sum += p.weight; }
+        if (b - a < 0.08 * sum && !out.empty()) {   // no room: borrow from the word before
+            a = std::max(out.back().t + 0.08, b - 0.16 * sum);
+            if (a < out.back().t + out.back().dur) out.back().dur = std::max(0.05, a - out.back().t);
+        }
+        size_t cnt = 0;
+        for (auto& w : ph) cnt += w.size();
+        b = std::max(b, a + 0.03 * double(cnt));   // never push a kept word off its time
+        for (auto& w : ph) for (size_t k = 0; k < w.size(); ++k) {
+            Syl y;
+            y.word = k == 0; y.text = w[k].text; y.t = a; y.dur = (b - a) * w[k].weight / sum;
+            sum -= w[k].weight; a += y.dur;
+            out.push_back(y);
+        }
+        i = e;
+    }
+    for (size_t i = 1; i < out.size(); ++i) out[i].t = std::max(out[i].t, out[i - 1].t + 0.03);
+    c.syl = out;
+}
+
+double Project::beatAt(const Clip& c, double t) const {
+    const Clip* o = c.owner ? find(c.owner) : nullptr;
+    const Media* m = o ? findMedia(o->media) : nullptr;
+    if (!m || m->beats.size() < 2) return t * 2;
+    const auto& b = m->beats;
+    const double s = o->in + (t - o->start) * o->speed;
+    const size_t k = std::clamp<size_t>(size_t(std::upper_bound(b.begin(), b.end(), float(s)) - b.begin()), 1, b.size() - 1);
+    return double(k) - 1 + (s - b[k - 1]) / std::max(0.05, double(b[k] - b[k - 1]));   // runs on past both ends
+}
+double Project::beatTime(const Clip& c, double beat) const {
+    const Clip* o = c.owner ? find(c.owner) : nullptr;
+    const Media* m = o ? findMedia(o->media) : nullptr;
+    if (!m || m->beats.size() < 2) return beat / 2;
+    const auto& b = m->beats;
+    const size_t k = std::clamp<int>(int(std::floor(beat)), 0, int(b.size()) - 2);
+    const double s = b[k] + (beat - double(k)) * std::max(0.05, double(b[k + 1] - b[k]));
+    return o->start + (s - o->in) / o->speed;
 }
 
 // ---------------------------------------------------------------------------

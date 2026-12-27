@@ -1,4 +1,4 @@
-# SMEARMOSH v0.7.0
+# SMEARMOSH v0.8.0
 ASCII, dither and datamosh editor for photos, videos and cameras. Developed by **ScarzXV**.
 C++17 · OpenGL 3.3 (GLFW + GLAD + Dear ImGui) · FFmpeg · CPU fallback.
 
@@ -34,6 +34,9 @@ Users get it from Menu -> Check for updates. The download is refused if its chec
 - **MEDIA / TIMED FX**: drag files and effect blocks onto the timeline. Blocks: Melt, Bloom, Motion smear,
   Block glitch, plus every look and motion effect. Trim, fade and tune each one on the right.
 - **Timeline**: layers, main track, sound. CapCut keys (full list in Settings).
+- **LYRICS**: right-click a clip with sound -> Auto lyrics. Words, syllables, beat and rhymes are found on the
+  PC (whisper.cpp, 574 MB model downloaded once to `%APPDATA%/SMEARMOSH/models`). Fix words in the list,
+  drag syllables or tap them in with T, then style them: font swaps, self-writing strokes, living ink, rhyme glow.
 - **Menu**: projects (`.smosh`), restore last project, check for updates.
 - Preview: drag to move, wheel or bottom-right slider to zoom, double-click / F to fit. Space pauses video.
 - Save PNG (Ctrl+S), Record (Ctrl+R), Clip (Ctrl+K) and Export write to the export folder.
@@ -54,7 +57,9 @@ GPU: four fragment-shader passes (`renderer_gpu.cpp`). CPU: same stages (`render
 
 ## Code map
 `project` edit data and rules, `compositor` layers per frame, `mosh` datamosh, `player` clock and threads,
-`audio` mixing, `timeline` editor UI, `panels` everything else, `updater` GitHub releases.
+`audio` mixing, `timeline` editor UI, `panels` everything else, `updater` GitHub releases,
+`transcribe` song to timed words, `phonetics` syllables and rhymes, `lyrics` caption drawing (`lyric_shade.inl` is
+compiled both as GLSL and C++), `lyrics_ui` its tab.
 Tests: `cmake --build build --target smearmosh_edittest && build/smearmosh_edittest some-video.mp4`
 
 ## Not yet

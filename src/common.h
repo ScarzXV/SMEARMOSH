@@ -7,7 +7,7 @@
 namespace sm {
 
 constexpr const char* kAppName = "SMEARMOSH";
-constexpr const char* kAppVersion = "0.7.0";
+constexpr const char* kAppVersion = "0.8.0";
 constexpr const char* kAppWebsite = "https://scarz.cc";
 constexpr const char* kAppAuthor = "ScarzXV";
 constexpr const char* kUpdateRepo = "ScarzXV/SMEARMOSH";   // GitHub repo whose Releases feed the updater

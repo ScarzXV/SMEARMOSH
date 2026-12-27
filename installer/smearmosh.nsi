@@ -1,11 +1,11 @@
 ; SMEARMOSH installer (NSIS 3). Built by package_release.sh:
-;   makensis -DVERSION=0.7.0 -DSRCDIR=<dist folder> -DOUTFILE=<setup.exe> installer/smearmosh.nsi
+;   makensis -DVERSION=0.8.0 -DSRCDIR=<dist folder> -DOUTFILE=<setup.exe> installer/smearmosh.nsi
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !define VERSION "0.7.0"
+  !define VERSION "0.8.0"
 !endif
 !ifndef SRCDIR
   !error "Pass -DSRCDIR=<folder with smearmosh.exe>"
