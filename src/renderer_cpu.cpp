@@ -31,7 +31,8 @@ void CpuRenderer::setSource(const Frame& f) {
                     int ux = std::min(f.w - 1, int((x + 0.25f + 0.5f * i) * sx));
                     int uy = std::min(f.h - 1, int((y + 0.25f + 0.5f * j) * sy));
                     const uint8_t* s = &f.rgba[(size_t(uy) * f.w + ux) * 4];
-                    acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2];
+                    const float al = s[3] / 255.0f;
+                    acc[0] += s[0] * al; acc[1] += s[1] * al; acc[2] += s[2] * al;
                 }
             float* d = &src_.px[(size_t(y) * w + x) * 3];
             d[0] = acc[0] / 1020.0f; d[1] = acc[1] / 1020.0f; d[2] = acc[2] / 1020.0f;
@@ -289,7 +290,8 @@ void CpuRenderer::post(const Params& p, float pulseE) {
                     for (int i = 0; i < 4; ++i) {
                         size_t idx = size_t(std::min(h_ - 1, y * 4 + j)) * w_ + std::min(w_ - 1, x * 4 + i);
                         const uint8_t* s = &o[idx * 4];
-                        acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2];
+                        const float al = s[3] / 255.0f;
+                    acc[0] += s[0] * al; acc[1] += s[1] * al; acc[2] += s[2] * al;
                         ma += mask_[idx];
                     }
                 float* d = &glow_.px[(size_t(y) * gw + x) * 3];

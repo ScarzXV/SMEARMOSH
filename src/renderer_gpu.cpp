@@ -66,7 +66,8 @@ void main() {
         c = clamp(c + (hash3(ip.x, ip.y, tick) - 0.5) * uNoise * 0.5, 0.0, 1.0);
     }
     if (uThresh > 0.0 && luma(c) < uThresh) c = vec3(0.0);
-    fragColor = vec4(c, 1.0);
+    float al = texture(uSrc, uv).a;               // 0 where the timeline has no picture
+    fragColor = vec4(c * al, al);
 }
 )";
 
@@ -77,19 +78,19 @@ uniform float uBlur, uSharpen;
 void main() {
     vec2 uv = gl_FragCoord.xy / uSize;
     vec2 tx = 1.0 / uSize;
-    vec3 c = texture(uA, uv).rgb;
+    vec4 c = texture(uA, uv);
     if (uBlur > 0.0) {
         float lod = uBlur * 5.0;
         vec2 o = tx * exp2(lod) * 0.75;
-        c = (textureLod(uA, uv, lod).rgb * 2.0 + textureLod(uA, uv + vec2(o.x, o.y), lod).rgb +
-             textureLod(uA, uv + vec2(-o.x, o.y), lod).rgb + textureLod(uA, uv + vec2(o.x, -o.y), lod).rgb +
-             textureLod(uA, uv + vec2(-o.x, -o.y), lod).rgb) / 6.0;
+        c = (textureLod(uA, uv, lod) * 2.0 + textureLod(uA, uv + vec2(o.x, o.y), lod) +
+             textureLod(uA, uv + vec2(-o.x, o.y), lod) + textureLod(uA, uv + vec2(o.x, -o.y), lod) +
+             textureLod(uA, uv + vec2(-o.x, -o.y), lod)) / 6.0;
     }
     if (uSharpen > 0.0) {
         vec3 s = textureLod(uA, uv, 1.2).rgb;
-        c = clamp(c + uSharpen * (c - s), 0.0, 1.0);
+        c.rgb = clamp(c.rgb + uSharpen * (c.rgb - s), 0.0, 1.0);
     }
-    fragColor = vec4(c, 1.0);
+    fragColor = c;
 }
 )";
 
@@ -147,8 +148,8 @@ void main() {
     #define TO_UV(P) vec2(((P).x - rpos.x) / rsize.x, 1.0 - ((P).y - rpos.y) / rsize.y)
 
     if (uAscii == 0 && uDither == 0) {
-        vec3 c0 = textureLod(uB, TO_UV(pf + 0.5), max(0.0, log2(srcPerOut))).rgb;
-        fragColor = vec4(c0, luma(c0));
+        vec4 c0 = textureLod(uB, TO_UV(pf + 0.5), max(0.0, log2(srcPerOut)));
+        fragColor = vec4(c0.rgb + uBg * (1.0 - c0.a), luma(c0.rgb));
         return;
     }
     vec3 outc = uBg;
@@ -157,9 +158,10 @@ void main() {
         int ds = max(1, uDitherScale);
         ivec2 d = q / ds;
         vec2 ctr = origin + (vec2(d) + 0.5) * float(ds);
-        vec3 c = textureLod(uB, TO_UV(ctr), max(0.0, log2(float(ds) * srcPerOut))).rgb;
+        vec4 t = textureLod(uB, TO_UV(ctr), max(0.0, log2(float(ds) * srcPerOut)));
+        vec3 c = t.rgb;
         float l = luma(c);
-        if (uInvert == 1) l = 1.0 - l;
+        if (uInvert == 1) l = max(0.0, t.a - l);
         float L = float(max(2, uLevels));
         float v = l * (L - 1.0), f = floor(v);
         float a = min(L - 1.0, f + (v - f > ditherThreshold(uDitherType, d) ? 1.0 : 0.0)) / (L - 1.0);
@@ -172,9 +174,10 @@ void main() {
         ivec2 cell = q / cs;
         ivec2 local = q - cell * cs;
         vec2 ctr = origin + (vec2(cell) + 0.5) * vec2(cs);
-        vec3 c = textureLod(uB, TO_UV(ctr), max(0.0, log2(float(max(uCellW, uCellH)) * srcPerOut))).rgb;
+        vec4 t = textureLod(uB, TO_UV(ctr), max(0.0, log2(float(max(uCellW, uCellH)) * srcPerOut)));
+        vec3 c = t.rgb;
         float l = luma(c);
-        if (uInvert == 1) l = 1.0 - l;
+        if (uInvert == 1) l = max(0.0, t.a - l);
         float lr = (l - uAsciiBlack) / max(0.001, 1.0 - uAsciiBlack);   // black stays empty
         float cov = 0.0;
         if (lr > 0.0) {

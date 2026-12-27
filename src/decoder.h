@@ -26,6 +26,9 @@ public:
     bool rewind();
     // Seek so the next frame shown is at `t` seconds from the start (frame-accurate).
     bool seekTo(double t, Frame& out, double& pts);
+    // Frame showing at `t` seconds from the start. Plays forward cheaply, seeks when it has to.
+    // `changed` is false when `out` already holds that frame.
+    bool at(double t, Frame& out, bool& changed);
     double startTime() const;   // pts of the first frame, seconds
     double fps() const;
     double duration() const;   // seconds, 0 if unknown

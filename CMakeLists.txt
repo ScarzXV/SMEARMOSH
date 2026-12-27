@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SMEARMOSH VERSION 1.0.0 LANGUAGES C CXX)
+project(SMEARMOSH VERSION 0.7.0 LANGUAGES C CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -39,10 +39,10 @@ target_include_directories(glad PUBLIC third_party/glad/include)
 # ---- FFmpeg: pkg-config (MSYS2 / Linux / macOS) or vcpkg --------------------
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
-  pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavdevice libavfilter libswscale libavutil)
+  pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavdevice libavfilter libswscale libswresample libavutil)
 endif()
 if(NOT FFMPEG_FOUND)
-  find_package(FFMPEG REQUIRED)  # vcpkg: ffmpeg[avcodec,avformat,avdevice,avfilter,swscale]
+  find_package(FFMPEG REQUIRED)  # vcpkg: ffmpeg[avcodec,avformat,avdevice,avfilter,swscale,swresample]
 endif()
 
 # ---- shared core (renderers, glyphs, font) ------------------------------------
@@ -53,8 +53,9 @@ target_link_libraries(smearmosh_core PUBLIC imgui_core)
 
 # ---- SMEARMOSH --------------------------------------------------------------
 set(APP_SOURCES
-  src/main.cpp src/ui.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp src/gif.cpp
-  src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
+  src/main.cpp src/app.cpp src/panels.cpp src/timeline.cpp src/ui.cpp src/project.cpp src/compositor.cpp src/mosh.cpp
+  src/player.cpp src/audio.cpp src/media_cache.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp
+  src/gif.cpp src/updater.cpp src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
 if(WIN32)
   list(APPEND APP_SOURCES assets/smearmosh.rc src/vcam_win.cpp)
 endif()
@@ -67,10 +68,14 @@ else()
   target_link_libraries(smearmosh PRIVATE ${FFMPEG_LIBRARIES})
 endif()
 find_package(Threads REQUIRED)
-target_link_libraries(smearmosh PRIVATE Threads::Threads)
+target_link_libraries(smearmosh PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(NOT MSVC)
+  set_source_files_properties(src/mosh.cpp src/compositor.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+  set_source_files_properties(src/audio.cpp PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 
 if(WIN32)
-  target_link_libraries(smearmosh PRIVATE ole32 oleaut32 uuid strmiids shell32 comdlg32 advapi32)
+  target_link_libraries(smearmosh PRIVATE ole32 oleaut32 uuid strmiids shell32 comdlg32 advapi32 winhttp)
   set_target_properties(smearmosh PROPERTIES WIN32_EXECUTABLE TRUE)   # no console window
   if(MSVC)
     target_link_options(smearmosh PRIVATE /ENTRY:mainCRTStartup)
@@ -106,3 +111,14 @@ endif()
 # Headless CPU-renderer self test (no window / GPU needed)
 add_executable(smearmosh_cputest tests/cpu_test.cpp)
 target_link_libraries(smearmosh_cputest PRIVATE smearmosh_core)
+
+# Edit, datamosh, sound and update logic (no window needed)
+add_executable(smearmosh_edittest EXCLUDE_FROM_ALL tests/edit_test.cpp src/project.cpp src/compositor.cpp src/mosh.cpp
+  src/audio.cpp src/decoder.cpp src/updater.cpp src/platform.cpp src/image_io.cpp)
+target_link_libraries(smearmosh_edittest PRIVATE smearmosh_core Threads::Threads ${CMAKE_DL_LIBS})
+if(TARGET PkgConfig::FFMPEG)
+  target_link_libraries(smearmosh_edittest PRIVATE PkgConfig::FFMPEG)
+endif()
+if(WIN32)
+  target_link_libraries(smearmosh_edittest PRIVATE ole32 oleaut32 uuid strmiids shell32 comdlg32 advapi32 winhttp)
+endif()

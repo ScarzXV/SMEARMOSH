@@ -3,8 +3,11 @@
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include "common.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -38,14 +41,14 @@ static std::string narrow(const wchar_t* w) {
 }
 
 // IFileOpenDialog for both files and folders (modern Explorer-style picker).
-static std::string runDialog(bool folder, const std::string& start) {
-    std::string result;
+static std::vector<std::string> runDialog(bool folder, const std::string& start) {
+    std::vector<std::string> result;
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     IFileOpenDialog* dlg = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_IFileOpenDialog, (void**)&dlg))) {
         DWORD opts = 0;
         dlg->GetOptions(&opts);
-        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (folder ? DWORD(FOS_PICKFOLDERS) : DWORD(0)));
+        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (folder ? DWORD(FOS_PICKFOLDERS) : DWORD(FOS_ALLOWMULTISELECT)));
         if (folder) {
             dlg->SetTitle(L"Choose export folder");
             if (!start.empty()) {
@@ -56,23 +59,31 @@ static std::string runDialog(bool folder, const std::string& start) {
                 }
             }
         } else {
-            dlg->SetTitle(L"Open photo or video");
+            dlg->SetTitle(L"Import photos, videos, sounds or a project");
             COMDLG_FILTERSPEC types[] = {
-                {L"Media", L"*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.psd"},
+                {L"Media and projects", L"*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.psd;*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.smosh"},
                 {L"Videos", L"*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.gif"},
-                {L"Images", L"*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.psd"},
+                {L"Photos", L"*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.psd"},
+                {L"Sounds", L"*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg"},
                 {L"All files", L"*.*"}};
-            dlg->SetFileTypes(4, types);
+            dlg->SetFileTypes(5, types);
         }
         if (SUCCEEDED(dlg->Show(nullptr))) {
-            IShellItem* item = nullptr;
-            if (SUCCEEDED(dlg->GetResult(&item))) {
-                PWSTR p = nullptr;
-                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-                    result = narrow(p);
-                    CoTaskMemFree(p);
+            IShellItemArray* items = nullptr;
+            if (SUCCEEDED(dlg->GetResults(&items)) && items) {
+                DWORD n = 0;
+                items->GetCount(&n);
+                for (DWORD i = 0; i < n; ++i) {
+                    IShellItem* item = nullptr;
+                    if (FAILED(items->GetItemAt(i, &item))) continue;
+                    PWSTR p = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+                        result.push_back(narrow(p));
+                        CoTaskMemFree(p);
+                    }
+                    item->Release();
                 }
-                item->Release();
+                items->Release();
             }
         }
         dlg->Release();
@@ -80,8 +91,36 @@ static std::string runDialog(bool folder, const std::string& start) {
     if (SUCCEEDED(init)) CoUninitialize();
     return result;
 }
-std::string openMediaDialog() { return runDialog(false, ""); }
-std::string pickFolderDialog(const std::string& start) { return runDialog(true, start); }
+std::vector<std::string> openMediaDialog() { return runDialog(false, ""); }
+std::string pickFolderDialog(const std::string& start) { auto r = runDialog(true, start); return r.empty() ? "" : r[0]; }
+std::string saveFileDialog(const std::string& name, const char* ext, const char* what) {
+    wchar_t file[2048] = L"";
+    wcsncpy(file, widen(name).c_str(), 2047);
+    std::wstring e = widen(ext), f = widen(what);
+    f += L'\0'; f += L"*." + e; f += L'\0'; f += L'\0';
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.lpstrFilter = f.c_str();
+    o.lpstrFile = file;
+    o.nMaxFile = 2048;
+    o.lpstrDefExt = e.c_str();
+    o.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+    return GetSaveFileNameW(&o) ? narrow(file) : std::string();
+}
+FILE* openFileUtf8(const std::string& path, const char* mode) { return _wfopen(widen(path).c_str(), widen(mode).c_str()); }
+bool runInstaller(const std::string& setupExe, std::string& err) {
+    const std::wstring f = widen(setupExe);
+    SHELLEXECUTEINFOW x{};
+    x.cbSize = sizeof x;
+    x.fMask = SEE_MASK_NOASYNC;
+    x.lpVerb = L"runas";
+    x.lpFile = f.c_str();
+    x.lpParameters = L"/S /UPDATE";
+    x.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&x)) return true;
+    err = GetLastError() == ERROR_CANCELLED ? "Update cancelled: Windows needs your OK to install it." : "Could not start the installer.";
+    return false;
+}
 void revealFolder(const std::string& path) {
     ShellExecuteW(nullptr, L"open", widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -120,7 +159,7 @@ static LONG WINAPI onCrash(EXCEPTION_POINTERS* ep) {
     if (f != INVALID_HANDLE_VALUE) {
         char head[512];
         std::snprintf(head, sizeof head, "SMEARMOSH crash report\r\nversion: %s\r\nstage: %s\r\nexception: 0x%08lx at\r\n",
-                      "1.0.0", (const char*)g_stage, (unsigned long)ep->ExceptionRecord->ExceptionCode);
+                      kAppVersion, (const char*)g_stage, (unsigned long)ep->ExceptionRecord->ExceptionCode);
         crashWrite(f, head);
 #if defined(_M_X64) || defined(__x86_64__)
         CONTEXT ctx = *ep->ContextRecord;
@@ -199,17 +238,26 @@ static std::string shellQuote(const std::string& s) {
     for (char c : s) q += (c == '\'') ? std::string("'\\''") : std::string(1, c);
     return q + "'";
 }
-std::string openMediaDialog() {
+std::vector<std::string> openMediaDialog() {
 #if defined(__APPLE__)
-    return runCapture("osascript -e 'POSIX path of (choose file with prompt \"Open photo or video\")' 2>/dev/null");
+    std::string r = runCapture("osascript -e 'POSIX path of (choose file with prompt \"Import\")' 2>/dev/null");
 #else
-    std::string r = runCapture("zenity --file-selection --title='Open photo or video' "
-        "--file-filter='Media | *.mp4 *.mov *.mkv *.avi *.webm *.m4v *.gif *.png *.jpg *.jpeg *.bmp *.tga' "
-        "--file-filter='All files | *' 2>/dev/null");
+    std::string r = runCapture("zenity --file-selection --multiple --separator='|' --title='Import photos, videos, sounds or a project' 2>/dev/null");
     if (r.empty()) r = runCapture("kdialog --getopenfilename . 2>/dev/null");
-    return r;
 #endif
+    std::vector<std::string> out;
+    std::istringstream f(r);
+    for (std::string l; std::getline(f, l, '|');) if (!l.empty()) out.push_back(l);
+    return out;
 }
+std::string saveFileDialog(const std::string& name, const char* ext, const char*) {
+    std::string r = runCapture("zenity --file-selection --save --confirm-overwrite --filename=" + shellQuote(name) + " 2>/dev/null");
+    const std::string e = std::string(".") + ext;
+    if (!r.empty() && (r.size() < e.size() || r.compare(r.size() - e.size(), e.size(), e))) r += e;
+    return r;
+}
+FILE* openFileUtf8(const std::string& path, const char* mode) { return std::fopen(path.c_str(), mode); }
+bool runInstaller(const std::string&, std::string& err) { err = "Automatic install is Windows only. Download it from the website."; return false; }
 std::string pickFolderDialog(const std::string& start) {
 #if defined(__APPLE__)
     (void)start;
@@ -265,6 +313,39 @@ bool ensureDir(const std::string& path) {
     return fs::is_directory(toPath(path), ec);
 }
 
+bool readTextFile(const std::string& path, std::string& out) {
+    std::ifstream f(toPath(path), std::ios::binary);
+    if (!f) return false;
+    std::ostringstream o;
+    o << f.rdbuf();
+    out = o.str();
+    return true;
+}
+bool writeTextFile(const std::string& path, const std::string& text) {
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(toPath(tmp), std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f << text;
+        f.flush();
+        if (!f) return false;
+    }
+    std::error_code ec;
+    fs::rename(toPath(tmp), toPath(path), ec);
+    return !ec;
+}
+bool fileExists(const std::string& path) { std::error_code ec; return fs::is_regular_file(toPath(path), ec); }
+void removeFile(const std::string& path) { std::error_code ec; fs::remove(toPath(path), ec); }
+std::vector<std::string> listFiles(const std::string& dir, const char* ext) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(toPath(dir), ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension().u8string() == std::string(".") + ext) out.push_back(it->path().stem().u8string());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+std::string httpUserAgent() { return std::string(kAppName) + "/" + kAppVersion; }
+
 std::string joinPath(const std::string& a, const std::string& b) {
     if (a.empty()) return b;
     char last = a.back();
@@ -308,6 +389,14 @@ void Settings::load() {
         else if (k == "record_fps") recordFps = std::atoi(v.c_str()) == 60 ? 60 : 30;
         else if (k == "clip_buffer") clipBuffer = v == "1";
         else if (k == "show_timeline") showTimeline = v == "1";
+        else if (k == "timeline_h") timelineH = std::clamp(float(std::atof(v.c_str())), 150.0f, 900.0f);
+        else if (k == "snap") snap = v == "1";
+        else if (k == "magnet") magnet = v == "1";
+        else if (k == "link") link = v == "1";
+        else if (k == "skim") skim = v == "1";
+        else if (k == "check_updates") checkUpdates = v == "1";
+        else if (k == "volume") volume = std::clamp(float(std::atof(v.c_str())), 0.0f, 1.0f);
+        else if (k == "export_quality") exportQuality = std::clamp(std::atoi(v.c_str()), 0, 2);
     }
 }
 
@@ -320,7 +409,10 @@ void Settings::save() const {
       << "force_cpu=" << (forceCpu ? 1 : 0) << "\n"
       << "record_fps=" << recordFps << "\n"
       << "clip_buffer=" << (clipBuffer ? 1 : 0) << "\n"
-      << "show_timeline=" << (showTimeline ? 1 : 0) << "\n";
+      << "show_timeline=" << (showTimeline ? 1 : 0) << "\n"
+      << "timeline_h=" << timelineH << "\n"
+      << "snap=" << snap << "\nmagnet=" << magnet << "\nlink=" << link << "\nskim=" << skim << "\n"
+      << "check_updates=" << checkUpdates << "\nvolume=" << volume << "\nexport_quality=" << exportQuality << "\n";
 }
 
 }  // namespace sm

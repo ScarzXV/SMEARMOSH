@@ -3,7 +3,7 @@
 #
 # Uses an LGPL build of FFmpeg (BtbN/FFmpeg-Builds) instead of MSYS2's, because MSYS2's FFmpeg is
 # GPLv3 (it bundles x264) and can't be shipped inside a closed-source app.
-# Output: dist/SMEARMOSH-v<version>-win64.zip  +  dist/SHA256SUMS.txt
+# Output: dist/SMEARMOSH-v<version>-setup.exe, dist/SMEARMOSH-v<version>-win64.zip, dist/SHA256SUMS.txt
 set -e
 cd "$(dirname "$0")"
 VERSION=$(sed -n 's/.*kAppVersion = "\([^"]*\)".*/\1/p' src/common.h)
@@ -12,6 +12,9 @@ FF=third_party/ffmpeg-lgpl
 
 pacman -S --needed --noconfirm git zip unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+# NSIS (installer builder): UCRT64 package if it exists, else the MINGW64 one
+pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-nsis 2>/dev/null || pacman -S --needed --noconfirm mingw-w64-x86_64-nsis
+MAKENSIS=$(command -v makensis || ls /mingw64/bin/makensis.exe /ucrt64/bin/makensis.exe 2>/dev/null | head -1)
 
 if [ ! -d "$FF" ]; then
   echo "Downloading LGPL FFmpeg..."
@@ -38,7 +41,14 @@ cp release/README.txt "dist/$NAME/README.txt"
 cp build-release/smearmosh.map dist/symbols/smearmosh-v$VERSION.map 2>/dev/null || true
 
 (cd dist && rm -f "$NAME.zip" && zip -qr "$NAME.zip" "$NAME")
-(cd dist && sha256sum "$NAME.zip" > SHA256SUMS.txt)
+
+# installer: Program Files, Start Menu + Desktop shortcuts, optional virtual camera, uninstaller
+SETUP="SMEARMOSH-v$VERSION-setup.exe"
+(cd installer && "$MAKENSIS" -V2 -DVERSION="$VERSION" -DSRCDIR="$(cygpath -w "$PWD/../dist/$NAME")" \
+  -DOUTFILE="$(cygpath -w "$PWD/../dist/$SETUP")" smearmosh.nsi)
+
+(cd dist && sha256sum "$SETUP" "$NAME.zip" > SHA256SUMS.txt)
 echo
-echo "Release ready: $(pwd)/dist/$NAME.zip"
+echo "Installer: $(pwd)/dist/$SETUP"
+echo "Zip:       $(pwd)/dist/$NAME.zip"
 cat dist/SHA256SUMS.txt

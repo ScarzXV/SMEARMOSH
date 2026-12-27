@@ -32,12 +32,14 @@ struct ReplayBuffer::Impl {
     std::thread worker;
     std::mutex qmu;
     std::condition_variable qcv;
-    std::deque<std::vector<uint8_t>> queue;
+    std::deque<std::pair<std::vector<uint8_t>, int64_t>> queue;
     bool quit = false;
 
     // encoded packets (pts in frames)
     mutable std::mutex pmu;
     std::deque<AVPacket*> packets;
+    std::deque<int16_t> snd;     // last maxSeconds of sound
+    int64_t sndAt = 0;           // sample index of snd[0]
 
     // clip writer
     std::thread saver;
@@ -45,11 +47,12 @@ struct ReplayBuffer::Impl {
     std::mutex rmu;
     std::string result;
 
-    void encodeOne(const std::vector<uint8_t>& rgba) {
+    void encodeOne(const std::vector<uint8_t>& rgba, int64_t index) {
         av_frame_make_writable(yuv);
         const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
         int stride[4] = {w * 4, 0, 0, 0};
         sws_scale(sws, src, stride, 0, h, yuv->data, yuv->linesize);
+        nextPts = std::max(nextPts, index);
         yuv->pts = nextPts++;
         if (avcodec_send_frame(enc, yuv) < 0) return;
         while (avcodec_receive_packet(enc, pkt) == 0) {
@@ -71,7 +74,7 @@ struct ReplayBuffer::Impl {
     }
     void run() {
         while (true) {
-            std::vector<uint8_t> f;
+            std::pair<std::vector<uint8_t>, int64_t> f;
             {
                 std::unique_lock<std::mutex> lk(qmu);
                 qcv.wait(lk, [&] { return quit || !queue.empty(); });
@@ -79,7 +82,7 @@ struct ReplayBuffer::Impl {
                 f = std::move(queue.front());
                 queue.pop_front();
             }
-            encodeOne(f);
+            encodeOne(f.first, f.second);
         }
     }
     void freePackets() {
@@ -90,7 +93,7 @@ struct ReplayBuffer::Impl {
 };
 
 static std::string writeMp4(const std::string& path, const AVCodecParameters* par, int fps,
-                            std::vector<AVPacket*>& pkts) {
+                            std::vector<AVPacket*>& pkts, const std::vector<int16_t>& snd) {
     AVFormatContext* fmt = nullptr;
     std::string err;
     if (avformat_alloc_output_context2(&fmt, nullptr, "mp4", path.c_str()) < 0 || !fmt) return "Could not create MP4";
@@ -98,18 +101,27 @@ static std::string writeMp4(const std::string& path, const AVCodecParameters* pa
     avcodec_parameters_copy(st->codecpar, par);
     st->codecpar->codec_tag = 0;
     st->time_base = AVRational{1, fps};
+    AacTrack aac;
+    if (!snd.empty()) aac.add(fmt);
     if (avio_open(&fmt->pb, path.c_str(), AVIO_FLAG_WRITE) < 0) err = "Could not write " + path;
     else if (avformat_write_header(fmt, nullptr) < 0) err = "Could not write MP4 header";
     else {
         const int64_t base = pkts.front()->pts;
         const AVRational src{1, fps};
+        size_t at = 0;
+        std::vector<float> f;
         for (AVPacket* p : pkts) {
+            const size_t upTo = std::min(snd.size(), size_t((p->pts - base + 1) * 48000 / fps) * 2);
+            f.clear();
+            for (; at < upTo; ++at) f.push_back(snd[at] / 32767.0f);
+            if (!f.empty()) aac.write(f.data(), int(f.size() / 2));
             p->pts -= base;
             p->dts = p->pts;   // no B-frames in the replay stream
             p->stream_index = 0;
             av_packet_rescale_ts(p, src, st->time_base);
             av_interleaved_write_frame(fmt, p);   // takes ownership of the payload
         }
+        aac.finish();
         av_write_trailer(fmt);
     }
     if (fmt->pb) avio_closep(&fmt->pb);
@@ -132,6 +144,7 @@ bool ReplayBuffer::start(int w, int h, int fps, int maxSeconds, std::string& err
     Impl& d = *d_;
     d.w = w & ~1; d.h = h & ~1; d.fps = fps; d.maxSeconds = maxSeconds;
     d.nextPts = 0;
+    { std::lock_guard<std::mutex> lk(d.pmu); d.snd.clear(); d.sndAt = 0; }
     std::string name;
     d.enc = openVideoEncoder(d.w, d.h, fps, true, true, name);
     if (!d.enc) { err = "No video encoder for the clip buffer"; return false; }
@@ -168,15 +181,28 @@ void ReplayBuffer::stop() {
     d.open = false;
 }
 
-void ReplayBuffer::push(const uint8_t* rgba) {
+void ReplayBuffer::push(const uint8_t* rgba, int64_t index) {
     Impl& d = *d_;
     if (!d.open) return;
     std::lock_guard<std::mutex> lk(d.qmu);
     if (d.queue.size() >= 4) return;   // encoder behind: drop
     std::vector<uint8_t> f(size_t(d.w) * d.h * 4);
     for (int y = 0; y < d.h; ++y) std::copy_n(rgba + size_t(y) * d.w * 4, size_t(d.w) * 4, &f[size_t(y) * d.w * 4]);
-    d.queue.push_back(std::move(f));
+    d.queue.emplace_back(std::move(f), index);
     d.qcv.notify_one();
+}
+
+void ReplayBuffer::pushAudio(const float* s, int n) {
+    Impl& d = *d_;
+    if (!d.open) return;
+    std::lock_guard<std::mutex> lk(d.pmu);
+    for (int i = 0; i < n * 2; ++i) d.snd.push_back(int16_t(std::clamp(s[i], -1.0f, 1.0f) * 32767));
+    const size_t cap = size_t(d.maxSeconds + 2) * 48000 * 2;
+    if (d.snd.size() > cap) {
+        const size_t drop = d.snd.size() - cap;
+        d.snd.erase(d.snd.begin(), d.snd.begin() + drop);
+        d.sndAt += int64_t(drop / 2);
+    }
 }
 
 double ReplayBuffer::bufferedSeconds() const {
@@ -190,6 +216,7 @@ bool ReplayBuffer::saveClip(double seconds, const std::string& path, std::string
     if (!d.open) { err = "Clip buffer is off"; return false; }
     if (d.busy) { err = "Still saving the last clip"; return false; }
     std::vector<AVPacket*> pkts;
+    std::vector<int16_t> snd;
     {
         std::lock_guard<std::mutex> lk(d.pmu);
         if (d.packets.empty()) { err = "Nothing buffered yet"; return false; }
@@ -200,15 +227,23 @@ bool ReplayBuffer::saveClip(double seconds, const std::string& path, std::string
         for (size_t i = 0; i < d.packets.size(); ++i)
             if ((d.packets[i]->flags & AV_PKT_FLAG_KEY) && d.packets[i]->pts <= want) start = i;
         for (size_t i = start; i < d.packets.size(); ++i) pkts.push_back(av_packet_clone(d.packets[i]));
+        const int64_t from = pkts.front()->pts * 48000 / d.fps, to = (pkts.back()->pts + 1) * 48000 / d.fps, have = d.sndAt + int64_t(d.snd.size() / 2);
+        if (have > from) {
+            snd.assign(size_t(std::max<int64_t>(0, d.sndAt - from)) * 2, 0);
+            const auto a = d.snd.begin() + std::max<int64_t>(0, from - d.sndAt) * 2;
+            snd.insert(snd.end(), a, d.snd.begin() + std::max(std::max<int64_t>(0, from - d.sndAt), std::min(have, to) - d.sndAt) * 2);
+            // a clip of pure silence needs no sound track
+            if (std::none_of(snd.begin(), snd.end(), [](int16_t v) { return v > 8 || v < -8; })) snd.clear();
+        }
     }
     AVCodecParameters* par = avcodec_parameters_alloc();
     avcodec_parameters_copy(par, d.par);
     const int fps = d.fps;
-    const double secs = double(pkts.size()) / fps;
+    const double secs = double(pkts.back()->pts - pkts.front()->pts + 1) / fps;
     if (d.saver.joinable()) d.saver.join();
     d.busy = true;
-    d.saver = std::thread([this, path, par, fps, secs, pkts]() mutable {
-        std::string e = writeMp4(path, par, fps, pkts);
+    d.saver = std::thread([this, path, par, fps, secs, pkts, snd]() mutable {
+        std::string e = writeMp4(path, par, fps, pkts, snd);
         avcodec_parameters_free(&par);
         char msg[64];
         std::snprintf(msg, sizeof msg, "%.0f s clip", secs);

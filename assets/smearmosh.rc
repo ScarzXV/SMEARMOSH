@@ -2,8 +2,8 @@
 IDI_APPICON ICON "smearmosh.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION 0,7,0,0
+ PRODUCTVERSION 0,7,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -12,13 +12,13 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "ScarzXV"
-      VALUE "FileDescription", "SMEARMOSH - live ASCII and dither art"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileDescription", "SMEARMOSH - ASCII, dither and datamosh editor"
+      VALUE "FileVersion", "0.7.0"
       VALUE "InternalName", "smearmosh"
       VALUE "LegalCopyright", "Developed by ScarzXV"
       VALUE "OriginalFilename", "smearmosh.exe"
       VALUE "ProductName", "SMEARMOSH"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "ProductVersion", "0.7.0"
     END
   END
   BLOCK "VarFileInfo"

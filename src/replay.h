@@ -17,7 +17,8 @@ public:
     bool running() const;
     int fps() const;
     // rgba: w*h*4, TOP row first. Never blocks; drops the frame if the encoder is busy.
-    void push(const uint8_t* rgba);
+    void push(const uint8_t* rgba, int64_t index);
+    void pushAudio(const float* stereo, int n);   // 48 kHz, in step with the pictures
     double bufferedSeconds() const;
     // Starts writing the clip. Clip starts on a keyframe, so it can be up to 1 s longer.
     bool saveClip(double seconds, const std::string& path, std::string& err);

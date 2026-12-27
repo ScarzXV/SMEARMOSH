@@ -1,10 +1,22 @@
 #pragma once
+#include <cstdio>
 #include <string>
+#include <vector>
 
 namespace sm {
 
 // Native dialogs. Return "" if cancelled. Paths are UTF-8.
-std::string openMediaDialog();
+std::vector<std::string> openMediaDialog();   // photos, videos, sounds, projects
+std::string saveFileDialog(const std::string& name, const char* ext, const char* what);
+FILE* openFileUtf8(const std::string& path, const char* mode);
+bool readTextFile(const std::string& path, std::string& out);
+bool writeTextFile(const std::string& path, const std::string& text);   // replaces the file in one step
+bool fileExists(const std::string& path);
+void removeFile(const std::string& path);
+std::vector<std::string> listFiles(const std::string& dir, const char* ext);
+// Runs the downloaded installer (asks for admin) and tells it to reopen SMEARMOSH when done.
+bool runInstaller(const std::string& setupExe, std::string& err);
+std::string httpUserAgent();
 std::string pickFolderDialog(const std::string& start);
 void revealFolder(const std::string& path);   // open in Explorer / Finder / file manager
 
@@ -30,7 +42,12 @@ struct Settings {
     bool forceCpu = false;
     int recordFps = 30;
     bool clipBuffer = true;
-    bool showTimeline = true;   // keep the last 2 minutes ready for Clip
+    bool showTimeline = true;
+    float timelineH = 270;
+    bool snap = true, magnet = true, link = true, skim = false;
+    bool checkUpdates = true;   // look for a new version at startup
+    float volume = 1;
+    int exportQuality = 1;
     void load();
     void save() const;
 };

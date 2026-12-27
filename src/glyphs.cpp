@@ -128,7 +128,8 @@ void buildGlyphSet(const std::string& utf8, bool sortByDensity, GlyphSet& out) {
     for (int i = 0; i < out.count; ++i)
         for (int y = 0; y < ch; ++y)
             std::copy_n(&glyphs[i].px[size_t(y) * cw], cw, &out.pixels[size_t(y) * out.stripW() + i * cw]);
-    out.version++;
+    static int counter = 0;
+    out.version = ++counter;   // unique across sets, so switching between cached sets re-uploads
 }
 
 }  // namespace sm

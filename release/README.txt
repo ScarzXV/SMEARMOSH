@@ -1,5 +1,5 @@
 SMEARMOSH
-Live ASCII and dither art from your photos, videos and camera.
+ASCII, dither and datamosh art from your photos, videos and camera.
 Developed by ScarzXV  -  https://scarz.cc
 
 GETTING STARTED
@@ -22,10 +22,14 @@ SAVING YOUR ART
   Save PNG, Record, Clip and Export save to Videos\SMEARMOSH by default.
   Change the folder in the Settings tab.
 
-KEYBOARD
-  Ctrl+O open    Ctrl+S save PNG    Ctrl+R record    Ctrl+K clip
-  Space play/pause    Left/Right step a frame    I / O set in & out    L loop
-  F fit the view    Mouse wheel zoom    Drag to move the art
+EDITING
+  Drag files from MEDIA and effect blocks from TIMED FX onto the timeline.
+  Put a Melt block over a cut between two moving clips for the classic datamosh.
+  The keys are the same as CapCut on PC: Ctrl+B split, Q / W trim to the playhead,
+  A / B select / split tool, Ctrl+Z undo. Full list in the Settings tab.
+
+UPDATES
+  Menu -> Check for updates.
 
 IF SOMETHING GOES WRONG
   If SMEARMOSH crashes it saves a report to %APPDATA%\SMEARMOSH\crash.log.

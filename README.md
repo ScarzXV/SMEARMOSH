@@ -1,5 +1,5 @@
-# SMEARMOSH v1.0.0
-Live ASCII / dither art from photos, videos and cameras. Developed by **ScarzXV**.
+# SMEARMOSH v0.7.0
+ASCII, dither and datamosh editor for photos, videos and cameras. Developed by **ScarzXV**.
 C++17 · OpenGL 3.3 (GLFW + GLAD + Dear ImGui) · FFmpeg · CPU fallback.
 
 ## Build (Windows, MSYS2 UCRT64)
@@ -12,8 +12,16 @@ Undo to a previous version: `git log --oneline` then `git checkout <id> -- .` an
 ## Release build (for scarz.cc)
     bash /c/Users/andre/source/smearmosh/package_release.sh
 Builds against an **LGPL** FFmpeg (downloaded once into `third_party/ffmpeg-lgpl`) instead of MSYS2's
-GPL one, and writes `dist/SMEARMOSH-v<ver>-win64.zip` + `dist/SHA256SUMS.txt`.
+GPL one, and writes `dist/SMEARMOSH-v<ver>-setup.exe`, `...-win64.zip` and `SHA256SUMS.txt`.
 `dist/symbols/*.map` turns a user's `crash.log` back into function names - keep it, don't ship it.
+
+## Publishing an update
+The app reads the newest **GitHub Release** of the repo named in `kUpdateRepo` (`src/common.h`).
+1. Raise `kAppVersion` in `src/common.h` (and `project(... VERSION)` in `CMakeLists.txt`, `assets/smearmosh.rc`).
+2. Run `package_release.sh`, commit, push.
+3. GitHub -> Releases -> Draft a new release. Tag `v<version>`, paste patch notes, attach
+   `SMEARMOSH-v<version>-setup.exe` **and** `SHA256SUMS.txt`, publish.
+Users get it from Menu -> Check for updates. The download is refused if its checksum doesn't match.
 
 ## Using it
 - **Open file...** (Ctrl+O) or drag & drop. **Camera** uses the input camera picked in Settings.
@@ -23,8 +31,10 @@ GPL one, and writes `dist/SMEARMOSH-v<ver>-win64.zip` + `dist/SHA256SUMS.txt`.
   sharpen, glow, glow radius, sparkle, pulse (BPM), stutter, glitch, noise. Right-click any slider to reset.
 - **OUTPUT**: resolution, aspect, fit/fill, virtual camera, record preview, export.
 - **SETTINGS**: export folder, input camera, virtual camera name, VSync, CPU renderer.
-- **Timeline** (bottom, click the TIMELINE tab to hide): play/pause, frame step, start/end, scrub,
-  loop, and In/Out points that set the export range.
+- **MEDIA / TIMED FX**: drag files and effect blocks onto the timeline. Blocks: Melt, Bloom, Motion smear,
+  Block glitch, plus every look and motion effect. Trim, fade and tune each one on the right.
+- **Timeline**: layers, main track, sound. CapCut keys (full list in Settings).
+- **Menu**: projects (`.smosh`), restore last project, check for updates.
 - Preview: drag to move, wheel or bottom-right slider to zoom, double-click / F to fit. Space pauses video.
 - Save PNG (Ctrl+S), Record (Ctrl+R), Clip (Ctrl+K) and Export write to the export folder.
 - **Clip**: the app keeps the last 2 minutes of the preview (encoded, ~100 MB RAM at 720p).
@@ -42,10 +52,14 @@ After rebuilding, use **Reinstall** so the new DLL is copied over. Windows 10 ha
 `source -> A tone/levels/glitch/noise -> B blur/sharpen -> C dither + ASCII -> D glow/sparkle/hue`
 GPU: four fragment-shader passes (`renderer_gpu.cpp`). CPU: same stages (`renderer_cpu.cpp`).
 
+## Code map
+`project` edit data and rules, `compositor` layers per frame, `mosh` datamosh, `player` clock and threads,
+`audio` mixing, `timeline` editor UI, `panels` everything else, `updater` GitHub releases.
+Tests: `cmake --build build --target smearmosh_edittest && build/smearmosh_edittest some-video.mp4`
+
 ## Not yet
 - macOS build / virtual camera.
-- Audio in exports and clips.
 
 ## Credits
 Virtual camera source structure based on VCamSample by Simon Mourier (MIT).
-JetBrains Mono font, SIL Open Font License 1.1 (`third_party/fonts/OFL.txt`). stb_image / stb_image_write (public domain).
+JetBrains Mono font, SIL Open Font License 1.1 (`third_party/fonts/OFL.txt`). stb_image / stb_image_write (public domain). miniaudio (public domain / MIT-0).

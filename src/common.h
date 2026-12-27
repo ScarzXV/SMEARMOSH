@@ -7,9 +7,10 @@
 namespace sm {
 
 constexpr const char* kAppName = "SMEARMOSH";
-constexpr const char* kAppVersion = "1.0.0";
+constexpr const char* kAppVersion = "0.7.0";
 constexpr const char* kAppWebsite = "https://scarz.cc";
 constexpr const char* kAppAuthor = "ScarzXV";
+constexpr const char* kUpdateRepo = "ScarzXV/SMEARMOSH";   // GitHub repo whose Releases feed the updater
 
 enum class DitherType : int { Bayer2 = 0, Bayer4, Bayer8, Halftone, Lines, Crosshatch, Noise, Count };
 inline const char* ditherTypeName(int i) {
@@ -59,6 +60,20 @@ struct Params {
     // ---- runtime ----
     float time = 0.0f;           // seconds, drives animated effects
 };
+
+// Names every saved field once: used by project files, presets and undo.
+template <class P, class F> void visitParams(P& p, F&& f) {
+    f("asciiOn", p.asciiOn); f("ditherOn", p.ditherOn); f("detail", p.detail); f("asciiBlack", p.asciiBlack);
+    f("asciiColor", p.asciiColor); f("asciiInkR", p.asciiInk[0]); f("asciiInkG", p.asciiInk[1]); f("asciiInkB", p.asciiInk[2]);
+    f("ditherType", p.ditherType); f("ditherScale", p.ditherScale); f("ditherLevels", p.ditherLevels); f("ditherColor", p.ditherColor);
+    f("ditherInkR", p.ditherInk[0]); f("ditherInkG", p.ditherInk[1]); f("ditherInkB", p.ditherInk[2]);
+    f("bgR", p.bg[0]); f("bgG", p.bg[1]); f("bgB", p.bg[2]); f("invert", p.invert);
+    f("brightness", p.brightness); f("contrast", p.contrast); f("gamma", p.gamma); f("saturation", p.saturation);
+    f("hueShift", p.hueShift); f("lumLo", p.lumLo); f("lumHi", p.lumHi); f("threshold", p.threshold);
+    f("blur", p.blur); f("sharpen", p.sharpen); f("glow", p.glow); f("glowRadius", p.glowRadius);
+    f("sparkle", p.sparkle); f("sparkleSize", p.sparkleSize); f("pulse", p.pulse); f("pulseBpm", p.pulseBpm);
+    f("pulseShape", p.pulseShape); f("stutter", p.stutter); f("glitch", p.glitch); f("noise", p.noise); f("fill", p.fill);
+}
 
 inline void resetEffects(Params& p) {
     Params d;
