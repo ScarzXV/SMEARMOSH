@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: release
-  cancel-in-progress: false
+  cancel-in-progress: true   # a newer push replaces a build still running
 
 jobs:
   check:
@@ -27,7 +27,7 @@ jobs:
           test -n "$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           if [ ! -f "release/notes/v$V.md" ]; then echo "No release/notes/v$V.md, nothing to publish"; echo go=no >> "$GITHUB_OUTPUT"
-          elif gh release view "v$V" >/dev/null 2>&1; then echo "v$V is already released"; echo go=no >> "$GITHUB_OUTPUT"
+          elif [ "$(gh release view "v$V" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then echo "v$V is already released"; echo go=no >> "$GITHUB_OUTPUT"
           else echo "Releasing v$V"; echo go=yes >> "$GITHUB_OUTPUT"; fi
 
   build:
