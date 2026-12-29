@@ -4,11 +4,11 @@
 name: Release
 on:
   push:
-    branches: [main]
+    branches: [ci-test]
 permissions:
   contents: read
 concurrency:
-  group: release
+  group: ci-test
   cancel-in-progress: true   # a newer push replaces a build still running
 
 jobs:
@@ -61,7 +61,7 @@ jobs:
           build-release/smearmosh_edittest test.mp4
       - name: Install it and start it
         shell: pwsh
-        run: ./tests/install_test.ps1 -Setup "dist/SMEARMOSH-v$env:VERSION-setup.exe" -Version $env:VERSION -Video test.mp4
+        run: ./tests/diag.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -82,29 +82,3 @@ jobs:
           path: dist/symbols/
           retention-days: 90
 
-  publish:
-    needs: [check, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
-        with:
-          name: installer
-          path: out
-      - name: Publish
-        run: |
-          (cd out && sha256sum -c SHA256SUMS.txt)
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "SMEARMOSH v$VERSION" \
-            --notes-file "release/notes/v$VERSION.md" --latest \
-            "out/SMEARMOSH-v$VERSION-setup.exe" "out/SMEARMOSH-v$VERSION-win64.zip" out/SHA256SUMS.txt
-      - name: Download it back the way the app does
-        run: |
-          curl -sSf --retry 5 --retry-delay 5 --retry-all-errors https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest -o r.json
-          test "$(jq -r .tag_name r.json)" = "v$VERSION"
-          curl -sSfL "$(jq -r '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url' r.json)" -o s.exe
-          test "sha256:$(sha256sum s.exe | cut -d' ' -f1)" = "$(jq -r '.assets[] | select(.name | endswith("-setup.exe")) | .digest' r.json)"
