@@ -1,0 +1,110 @@
+# Builds the installer on Windows, tests it, and publishes a GitHub Release.
+# Runs on every push to main, but only does the work when src/common.h has a version that is
+# not released yet AND release/notes/v<version>.md exists. The app's updater reads that release.
+name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      go: ${{ steps.v.outputs.go }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/.*kAppVersion = "\([0-9.]*\)".*/\1/p' src/common.h)
+          test -n "$V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ ! -f "release/notes/v$V.md" ]; then echo "No release/notes/v$V.md, nothing to publish"; echo go=no >> "$GITHUB_OUTPUT"
+          elif gh release view "v$V" >/dev/null 2>&1; then echo "v$V is already released"; echo go=no >> "$GITHUB_OUTPUT"
+          else echo "Releasing v$V"; echo go=yes >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.go == 'yes'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git zip unzip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+      - name: Build installer
+        shell: msys2 {0}
+        run: bash package_release.sh
+      # only after packaging: its opengl32.dll must never end up in the installer
+      - name: Add a software graphics driver for the tests
+        shell: msys2 {0}
+        run: pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mesa
+      - name: Self tests
+        shell: msys2 {0}
+        run: |
+          cmake --build build-release --target smearmosh_edittest smearmosh_cputest
+          export PATH="$PWD/third_party/ffmpeg-lgpl/bin:$PATH"
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=30:d=6 -f lavfi -i sine=f=440:d=6 -c:v mpeg4 -q:v 3 -c:a aac -shortest test.mp4
+          build-release/smearmosh_cputest
+          build-release/smearmosh_edittest test.mp4
+      - name: Install it and start it
+        shell: pwsh
+        run: ./tests/install_test.ps1 -Setup "dist/SMEARMOSH-v$env:VERSION-setup.exe" -Version $env:VERSION -Video test.mp4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: install-test
+          path: shots/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols
+          path: dist/symbols/
+          retention-days: 90
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: out
+      - name: Publish
+        run: |
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "SMEARMOSH v$VERSION" \
+            --notes-file "release/notes/v$VERSION.md" --latest \
+            "out/SMEARMOSH-v$VERSION-setup.exe" "out/SMEARMOSH-v$VERSION-win64.zip" out/SHA256SUMS.txt
+      - name: Download it back the way the app does
+        run: |
+          curl -sSf --retry 5 --retry-delay 5 --retry-all-errors https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest -o r.json
+          test "$(jq -r .tag_name r.json)" = "v$VERSION"
+          curl -sSfL "$(jq -r '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url' r.json)" -o s.exe
+          test "sha256:$(sha256sum s.exe | cut -d' ' -f1)" = "$(jq -r '.assets[] | select(.name | endswith("-setup.exe")) | .digest' r.json)"

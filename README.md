@@ -2,6 +2,8 @@
 ASCII, dither and datamosh editor for photos, videos and cameras. Developed by **ScarzXV**.
 C++17 · OpenGL 3.3 (GLFW + GLAD + Dear ImGui) · FFmpeg · CPU fallback.
 
+**[Download the Windows installer](https://github.com/ScarzXV/SMEARMOSH/releases/latest)**
+
 ## Build (Windows, MSYS2 UCRT64)
     bash /c/Users/andre/source/smearmosh/build_msys2.sh
 Installs packages if needed, builds `build/smearmosh.exe`, copies its DLLs, and commits a git snapshot.
@@ -9,18 +11,19 @@ Quick rebuild after small changes: `cd /c/Users/andre/source/smearmosh && cmake 
 
 Undo to a previous version: `git log --oneline` then `git checkout <id> -- .` and rebuild.
 
-## Release build (for scarz.cc)
+## Release build on your own PC (optional)
     bash /c/Users/andre/source/smearmosh/package_release.sh
 Builds against an **LGPL** FFmpeg (downloaded once into `third_party/ffmpeg-lgpl`) instead of MSYS2's
 GPL one, and writes `dist/SMEARMOSH-v<ver>-setup.exe`, `...-win64.zip` and `SHA256SUMS.txt`.
 `dist/symbols/*.map` turns a user's `crash.log` back into function names - keep it, don't ship it.
 
 ## Publishing an update
-The app reads the newest **GitHub Release** of the repo named in `kUpdateRepo` (`src/common.h`).
-1. Raise `kAppVersion` in `src/common.h` (and `project(... VERSION)` in `CMakeLists.txt`, `assets/smearmosh.rc`).
-2. Run `package_release.sh`, commit, push.
-3. GitHub -> Releases -> Draft a new release. Tag `v<version>`, paste patch notes, attach
-   `SMEARMOSH-v<version>-setup.exe` **and** `SHA256SUMS.txt`, publish.
+1. Raise the version in `src/common.h` (`kAppVersion`), `CMakeLists.txt` (`project(... VERSION)`) and `assets/smearmosh.rc`.
+2. Write the patch notes in `release/notes/v<version>.md`. They show up in the app too.
+3. Commit and push to `main`.
+
+GitHub then builds the installer on Windows, installs and starts it as a test, and publishes the release
+(`.github/workflows/release.yml`, about 15 minutes, progress in the Actions tab). Nothing is published if a test fails.
 Users get it from Menu -> Check for updates. The download is refused if its checksum doesn't match.
 
 ## Using it
