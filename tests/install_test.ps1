@@ -32,6 +32,7 @@ if ($code -ne 0 -and $code -ne 4) { throw "smearmosh.exe could not start, exit c
 
 # Build machines have no GPU: Mesa draws OpenGL in software, in a copy of the install.
 $env:PATH = $oldPath
+$env:GALLIUM_DRIVER = 'llvmpipe'   # Mesa's default Direct3D 12 mode exits the process on these machines
 $copy = "$env:RUNNER_TEMP\smtest"
 Copy-Item $dir $copy -Recurse
 $msys = (& msys2 -c 'cygpath -w /ucrt64/bin').Trim()
