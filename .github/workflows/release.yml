@@ -61,7 +61,7 @@ jobs:
           build-release/smearmosh_edittest test.mp4
       - name: Install it and start it
         shell: pwsh
-        run: ./tests/diag.ps1
+        run: ./tests/install_test.ps1 -Setup "dist/SMEARMOSH-v$env:VERSION-setup.exe" -Version $env:VERSION -Video test.mp4
       - uses: actions/upload-artifact@v7
         if: always()
         with:
