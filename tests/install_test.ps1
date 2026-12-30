@@ -36,6 +36,12 @@ if ($old -and $old.tag_name -ne "v$Version") {
   $null = $app.Handle
   Start-Sleep 12
   if ($app.HasExited) { throw "$($old.tag_name) did not stay open" }
+  # Explorer reopens the app, so Explorer itself has to know about the software driver
+  [Environment]::SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', 'Machine')
+  "explorer running: $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep 5
+  if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 5 }
   $up = Start-Process (Resolve-Path $Setup).Path -ArgumentList '/S', '/UPDATE' -PassThru
   $null = $up.Handle
   Start-Sleep 3
@@ -44,8 +50,11 @@ if ($old -and $old.tag_name -ne "v$Version") {
   if ($up.ExitCode -ne 0) { throw "update exit code $($up.ExitCode)" }
   $now = (Get-ItemProperty $uninst).DisplayVersion
   if ($now -ne $Version) { throw "still $now after the update" }
-  Start-Sleep 8
-  $again = @(Get-Process smearmosh -ErrorAction SilentlyContinue)
+  $again = @()
+  for ($i = 0; $i -lt 100 -and -not $again.Count; $i++) { Start-Sleep -Milliseconds 200; $again = @(Get-Process smearmosh -ErrorAction SilentlyContinue) }
+  Start-Sleep 6
+  $still = @(Get-Process smearmosh -ErrorAction SilentlyContinue).Count
+  "seen starting: $($again.Count), still open after 6 s: $still"
   "updated $($old.tag_name) -> v$now, reopened: $($again.Count -gt 0)"
   $again | Stop-Process -Force
   Start-Sleep 2
