@@ -414,6 +414,9 @@ void Settings::load() {
         else if (k == "skim") skim = v == "1";
         else if (k == "check_updates") checkUpdates = v == "1";
         else if (k == "volume") volume = std::clamp(float(std::atof(v.c_str())), 0.0f, 1.0f);
+        else if (k == "theme") theme = v;
+        else if (k == "theme_own") themeOwn = v;
+        else if (k == "left_open") leftOpen = v == "1";
         else if (k == "export_quality") exportQuality = std::clamp(std::atoi(v.c_str()), 0, 2);
     }
 }
@@ -430,7 +433,8 @@ void Settings::save() const {
       << "show_timeline=" << (showTimeline ? 1 : 0) << "\n"
       << "timeline_h=" << timelineH << "\n"
       << "snap=" << snap << "\nmagnet=" << magnet << "\nlink=" << link << "\nskim=" << skim << "\n"
-      << "check_updates=" << checkUpdates << "\nvolume=" << volume << "\nexport_quality=" << exportQuality << "\n";
+      << "check_updates=" << checkUpdates << "\nvolume=" << volume << "\nexport_quality=" << exportQuality << "\n"
+      << "theme=" << theme << "\ntheme_own=" << themeOwn << "\nleft_open=" << leftOpen << "\n";
 }
 
 }  // namespace sm

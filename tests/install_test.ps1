@@ -12,10 +12,50 @@ function Run($exe, $list, $sec) {
   $p.ExitCode
 }
 
+$dir = "$env:ProgramFiles\SMEARMOSH"
+$uninst = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SMEARMOSH'
+$msys = (& msys2 -c 'cygpath -w /ucrt64/bin').Trim()
+$env:GALLIUM_DRIVER = 'llvmpipe'   # Mesa's default Direct3D 12 mode exits the process on these machines
+# Build machines have no GPU: Mesa draws OpenGL in software.
+function Add-Mesa($to) {
+  $added = @(Get-ChildItem "$msys\*.dll" | Where-Object { $_.Name -notmatch '^(av|sw|postproc)' -and -not (Test-Path "$to\$($_.Name)") })
+  $added | Copy-Item -Destination $to
+  $added | ForEach-Object { "$to\$($_.Name)" }
+}
+
+# ---- Update: the last release is open while the new installer runs, like Menu > Check for updates does it ----
+$old = $null
+try { $old = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/latest" } catch { 'no earlier release, skipping the update test' }
+if ($old -and $old.tag_name -ne "v$Version") {
+  $asset = $old.assets | Where-Object { $_.name -like '*-setup.exe' } | Select-Object -First 1
+  Invoke-WebRequest $asset.browser_download_url -OutFile old-setup.exe
+  $code = Run (Resolve-Path old-setup.exe).Path '/S' 300
+  if ($code -ne 0) { throw "old installer exit code $code" }
+  $mesa = Add-Mesa $dir
+  $app = Start-Process "$dir\smearmosh.exe" -PassThru
+  $null = $app.Handle
+  Start-Sleep 12
+  if ($app.HasExited) { throw "$($old.tag_name) did not stay open" }
+  $up = Start-Process (Resolve-Path $Setup).Path -ArgumentList '/S', '/UPDATE' -PassThru
+  $null = $up.Handle
+  Start-Sleep 3
+  $null = $app.CloseMainWindow()
+  if (-not $up.WaitForExit(300000)) { throw 'the update did not finish' }
+  if ($up.ExitCode -ne 0) { throw "update exit code $($up.ExitCode)" }
+  $now = (Get-ItemProperty $uninst).DisplayVersion
+  if ($now -ne $Version) { throw "still $now after the update" }
+  Start-Sleep 8
+  $again = @(Get-Process smearmosh -ErrorAction SilentlyContinue)
+  "updated $($old.tag_name) -> v$now, reopened: $($again.Count -gt 0)"
+  $again | Stop-Process -Force
+  Start-Sleep 2
+  $mesa | Remove-Item -Force
+}
+
+# ---- Fresh install ----
 $code = Run (Resolve-Path $Setup).Path '/S' 300
 if ($code -ne 0) { throw "installer exit code $code" }
-$dir = "$env:ProgramFiles\SMEARMOSH"
-$key = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SMEARMOSH'
+$key = Get-ItemProperty $uninst
 if ($key.DisplayVersion -ne $Version) { throw "installed version is $($key.DisplayVersion)" }
 foreach ($f in "$dir\smearmosh.exe", "$dir\licenses\FFmpeg-LGPL.txt", "$env:PUBLIC\Desktop\SMEARMOSH.lnk") {
   if (-not (Test-Path $f)) { throw "missing $f" }
@@ -30,14 +70,11 @@ $code = Run "$dir\smearmosh.exe" '--uninstall-vcam' 60
 if ($code -ne 0 -and $code -ne 4) { throw "smearmosh.exe could not start, exit code $code" }
 "DLL check ok (exit $code)"
 
-# Build machines have no GPU: Mesa draws OpenGL in software, in a copy of the install.
+# Then really run it, from a copy of the install that has the software graphics driver.
 $env:PATH = $oldPath
-$env:GALLIUM_DRIVER = 'llvmpipe'   # Mesa's default Direct3D 12 mode exits the process on these machines
 $copy = "$env:RUNNER_TEMP\smtest"
 Copy-Item $dir $copy -Recurse
-$msys = (& msys2 -c 'cygpath -w /ucrt64/bin').Trim()
-Copy-Item "$msys\opengl32.dll", "$msys\libgallium_wgl.dll" $copy
-Get-ChildItem "$msys\*.dll" | Where-Object { $_.Name -notmatch '^(av|sw|postproc)' -and -not (Test-Path "$copy\$($_.Name)") } | Copy-Item -Destination $copy
+$null = Add-Mesa $copy
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 
 function Shot($name) {

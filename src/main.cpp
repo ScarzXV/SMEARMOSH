@@ -8,8 +8,6 @@
 #include <cstring>
 
 extern "C" {
-extern const unsigned char g_font_ttf[];
-extern const unsigned int g_font_ttf_size;
 extern const unsigned char g_icon_png[];
 extern const unsigned int g_icon_png_size;
 }
@@ -80,15 +78,17 @@ int main(int argc, char** argv) {
     xs = 1;   // macOS handles scaling via the framebuffer
 #endif
     app.uiScale = std::max(1.0f, xs);
-    ImFontConfig fc;
-    fc.FontDataOwnedByAtlas = false;
-    fc.OversampleH = 2;
-    io.Fonts->AddFontFromMemoryTTF((void*)g_font_ttf, int(g_font_ttf_size), 15.0f * app.uiScale, &fc);
-    ui::gTitleFont = io.Fonts->AddFontFromMemoryTTF((void*)g_font_ttf, int(g_font_ttf_size), 22.0f * app.uiScale, &fc);
-    ui::gSmallFont = io.Fonts->AddFontFromMemoryTTF((void*)g_font_ttf, int(g_font_ttf_size), 13.0f * app.uiScale, &fc);
-    ui::applyTheme(app.uiScale);
+    ui::loadFonts(app.uiScale);
+    {
+        ui::Theme t = ui::themePreset(0);
+        for (int i = 0; i < ui::themeCount(); ++i) if (ui::themePreset(i).name == app.settings.theme) t = ui::themePreset(i);
+        if (app.settings.theme == "Yours") ui::themeFromText(app.settings.themeOwn, t);
+        app.setTheme(t);
+    }
     ImGui_ImplGlfw_InitForOpenGL(win, true);
     ImGui_ImplOpenGL3_Init(glCore ? "#version 330 core" : "#version 130");
+
+    app.glassOk = glCore && app.backdrop.init();
 
     // renderers
     setStage("renderer init");
@@ -145,23 +145,45 @@ int main(int argc, char** argv) {
         if (!g_dropped.empty()) {
             const ImVec2 m = io.MousePos;
             const bool onEdit = m.y >= app.tlMin.y && m.y < app.tlMax.y && m.x >= app.tlMin.x;
-            if (onEdit || app.curTab == TabMedia) app.openFiles(g_dropped, false);
+            if (onEdit || (app.settings.leftOpen && app.leftTab == TabMedia)) app.openFiles(g_dropped, false);
             else app.requestOpen(g_dropped);
             g_dropped.clear();
         }
-        app.shortcuts();
+        ImGuiContext& g = *ImGui::GetCurrentContext();
+        app.escUsed = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && g.OpenPopupStack.Size > 0 && !ImGui::IsAnyItemActive()) {   // Esc closes the top menu first
+            const ImGuiWindow* top = g.OpenPopupStack.back().Window;
+            if (top && !(top->Flags & ImGuiWindowFlags_Modal)) { ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true); app.escUsed = true; }
+        }
+        if (!app.escUsed) app.shortcuts();
+        if (app.forceTab >= 0) { app.openTab(app.forceTab); app.forceTab = -1; }
         const ImVec2 disp = io.DisplaySize;
-        const float topH = 52 * app.uiScale, statusH = 24 * app.uiScale;
-        const float sideW = std::min(380 * app.uiScale, disp.x * 0.45f);
-        app.drawTopBar(topH);
-        app.drawSidePanel(0, topH, sideW, disp.y - topH - statusH);
-        const float tlH = app.timelineHeight(disp.y - topH - statusH);
-        const float inspW = !app.sel.empty() && !app.camOn() ? 300 * app.uiScale : 0;
-        const float midH = disp.y - topH - statusH - tlH;
-        app.drawPreview(sideW, topH, disp.x - sideW - inspW, midH);
-        if (inspW > 0) app.drawInspector(disp.x - inspW, topH, inspW, midH);
-        app.drawTimeline(sideW, disp.y - statusH - tlH, disp.x - sideW, tlH);
-        app.drawStatusBar(disp.y - statusH, disp.x, statusH);
+        const float S = app.uiScale, m = 10 * S, gap = 8 * S, topH = 46 * S, railW = 64 * S;
+        ui::page(ImGui::GetBackgroundDrawList());
+        const float W = disp.x - m * 2, y1 = m + topH + gap;
+        const float tlH = app.timelineHeight(disp.y - y1 - m), midH = disp.y - y1 - m - gap - tlH;
+        app.dropAt = ImVec2(disp.x - m, y1 - 2 * S);
+        app.drawTopBar(m, m, W, topH);
+        float left = m, right = disp.x - m;
+        if (app.panels) {
+            app.drawRail(m, y1, railW, midH);
+            left += railW + gap;
+            if (app.settings.leftOpen) {
+                const float lw = std::clamp(W * 0.17f, 244 * S, 300 * S);
+                app.drawLeft(left, y1, lw, midH);
+                left += lw + gap;
+            }
+            const float rw = std::clamp(W * 0.2f, 284 * S, 350 * S);
+            right -= rw;
+            app.drawRight(right, y1, rw, midH);
+            right -= gap;
+        }
+        app.drawPreview(left, y1, right - left, midH);
+        app.drawTimeline(m, disp.y - m - tlH, W, tlH);
+        app.drawToast();
+        app.drawCameraPopup();
+        app.drawExportPopup();
+        app.drawSettings();
         app.drawClipPopup();
         app.drawOpenPopup();
         app.drawUpdatePopup();
@@ -174,9 +196,15 @@ int main(int argc, char** argv) {
         ImGui::Render();
         int fbw, fbh;
         glfwGetFramebufferSize(win, &fbw, &fbh);
+        if (app.glassOk && fbw > 0) {
+            const bool art = app.hasSource();
+            app.backdrop.render(app.useGpu ? app.gpu.outputTexture() : app.cpuTex, float(app.outW) / app.outH, art, fbw, fbh, app.themeNow, now, float(dt));
+            ui::setGlass(app.backdrop.page(), app.backdrop.glass());
+        }
+        ui::glassPopups();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, fbw, fbh);
-        glClearColor(0.02f, 0.015f, 0.03f, 1);
+        glClearColor(app.themeNow.back[0], app.themeNow.back[1], app.themeNow.back[2], 1);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         glfwSwapBuffers(win);

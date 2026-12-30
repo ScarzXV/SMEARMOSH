@@ -25,7 +25,7 @@ static const LyPreset kLyPresets[] = {
 // ---------------------------------------------------------------------------
 static bool fontCombo(const char* id, std::string& v) {
     bool ch = false;
-    if (ImGui::BeginCombo(id, v.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (ui::beginCombo(id, v.c_str(), ImGuiComboFlags_HeightLarge)) {
         std::string group;
         for (auto& f : LyricFonts::get().faces()) {
             if (f.group != group) { group = f.group; ImGui::TextDisabled("%s", group.c_str()); }
@@ -44,7 +44,7 @@ static bool fontPool(LyricStyle& s) {
     char b[48];
     std::snprintf(b, sizeof b, n == 1 ? "%d font" : "%d fonts", n);
     ui::rowLabel("Mix in");
-    if (ImGui::BeginCombo("##pool", b, ImGuiComboFlags_HeightLarge)) {
+    if (ui::beginCombo("##pool", b, ImGuiComboFlags_HeightLarge)) {
         std::string group;
         for (auto& f : LyricFonts::get().faces()) {
             if (f.group != group) { group = f.group; ImGui::TextDisabled("%s", group.c_str()); }
@@ -66,7 +66,7 @@ bool App::lyricStyleUi(LyricStyle& s) {
     bool ch = false;
     ui::rowLabel("Font");
     ch |= fontCombo("##font", s.font);
-    if (ImGui::SmallButton("Add your own font...")) {
+    if (ui::quietButton("Add your own font...", ImVec2(-1, 0))) {
         for (auto& f : openFontDialog()) {
             const std::string dir = joinPath(configDir(), "fonts");
             ensureDir(dir);
@@ -78,7 +78,7 @@ bool App::lyricStyleUi(LyricStyle& s) {
         }
     }
 
-    if (ui::section("FONT SWAPS", &s.swap)) {
+    if (ui::section("Font swaps", &s.swap)) {
         ch |= fontPool(s);
         ui::rowLabel("Swap every");
         const char* r[] = {"Syl", "1/2", "Beat", "2"};
@@ -89,11 +89,11 @@ bool App::lyricStyleUi(LyricStyle& s) {
         ch |= ui::sliderRow("Amount", &s.swapAmount, 0, 1, d.swapAmount, "%.2f", "How many are in another font at once");
         ch |= ui::sliderRow("Morph", &s.morph, 0, 1, d.morph, "%.2f", "0 = hard cut, higher = shapes melt into each other");
     }
-    if (ui::section("WRITES ITSELF", &s.write)) {
+    if (ui::section("Writes itself", &s.write)) {
         ch |= ui::sliderRow("Pen speed", &s.penSpeed, 0.3f, 5, d.penSpeed, "%.2fx", "1 = finishes exactly when the syllable ends");
         ch |= ui::sliderRow("Pen tip light", &s.penGlow, 0, 1, d.penGlow);
     }
-    if (ui::section("LIVING INK", &s.ink)) {
+    if (ui::section("Living ink", &s.ink)) {
         ch |= ui::sliderRow("Swell", &s.swell, 0, 1.5f, d.swell, "%.2f", "Strokes fatten on every syllable and beat");
         ch |= ui::sliderRow("Weight", &s.weight, -1, 1.5f, d.weight, "%.2f", "Thinner or bolder all the time");
         ch |= ui::sliderRow("Nib contrast", &s.nib, 0, 1.5f, d.nib, "%.2f", "Thick and thin strokes, like a calligraphy pen");
@@ -101,77 +101,74 @@ bool App::lyricStyleUi(LyricStyle& s) {
         ch |= ui::sliderRow("Wobble", &s.wobble, 0, 1, d.wobble);
         ch |= ui::sliderRow("Drip", &s.drip, 0, 2, d.drip);
     }
-    ui::section("RHYMES");
-    ch |= ui::sliderRow("Rhyme glow", &s.rhyme, 0, 2, d.rhyme);
-    ch |= ui::sliderRow("Color letters", &s.rhymeTint, 0, 1, d.rhymeTint, "%.2f", "How much the rhyme color tints the letters");
-    ch |= ui::sliderRow("Flare time", &s.rhymeHold, 0.1f, 3, d.rhymeHold, "%.2f s");
-    ui::rowLabel("Colors");
-    if (ImGui::BeginCombo("##pal", kPalettes[std::clamp(s.palette, 0, kPaletteCount - 1)])) {
-        for (int i = 0; i < kPaletteCount; ++i) {
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable(kPalettes[i], i == s.palette)) { s.palette = i; ch = true; }
-            for (int k = 0; k < 8; ++k) {
-                const float* c = rhymeColor(i, k);
-                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + (70 + k * 13) * uiScale, p.y + ImGui::GetTextLineHeight() * 0.55f), 4.5f * uiScale, ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], 1)));
+    if (ui::section("Rhymes")) {
+        ch |= ui::sliderRow("Rhyme glow", &s.rhyme, 0, 2, d.rhyme);
+        ch |= ui::sliderRow("Color letters", &s.rhymeTint, 0, 1, d.rhymeTint, "%.2f", "How much the rhyme color tints the letters");
+        ch |= ui::sliderRow("Flare time", &s.rhymeHold, 0.1f, 3, d.rhymeHold, "%.2f s");
+        ui::rowLabel("Colors");
+        if (ui::beginCombo("##pal", kPalettes[std::clamp(s.palette, 0, kPaletteCount - 1)])) {
+            for (int i = 0; i < kPaletteCount; ++i) {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::Selectable(kPalettes[i], i == s.palette)) { s.palette = i; ch = true; }
+                for (int k = 0; k < 8; ++k) {
+                    const float* c = rhymeColor(i, k);
+                    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + (70 + k * 13) * uiScale, p.y + ImGui::GetTextLineHeight() * 0.55f), 4.5f * uiScale, ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], 1)));
+                }
             }
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
+        ui::rowLabel("Match");
+        int loose = s.rhymeLoose;
+        const char* m[] = {"Tight", "Loose"};
+        if (ui::segmented("rm", &loose, m, 2)) { s.rhymeLoose = loose; proj.findRhymes(); ch = true; }
+        ch |= ui::toggleRow("Earlier rhymes flash again", &s.rhymeEcho);
     }
-    ui::rowLabel("Match");
-    int loose = s.rhymeLoose;
-    const char* m[] = {"Tight", "Loose"};
-    if (ui::segmented("rm", &loose, m, 2)) { s.rhymeLoose = loose; proj.findRhymes(); ch = true; }
-    ui::rowLabel("Echo", s.rhymeEcho != d.rhymeEcho);
-    ch |= ImGui::Checkbox("##echo", &s.rhymeEcho);
-    ImGui::SameLine();
-    ImGui::TextDisabled("earlier rhymes flash again");
-
-    ui::section("MOVES");
-    ui::rowLabel("Enter");
-    ch |= ImGui::Combo("##in", &s.in, "None\0Pop\0Slam\0Drop\0Rise\0Spin\0Whip\0Flicker\0Random mix\0");
-    ch |= ui::sliderRow("Enter time", &s.inTime, 0.03f, 1, d.inTime, "%.2f s");
-    ui::rowLabel("Leave");
-    ch |= ImGui::Combo("##out", &s.out, "Cut\0Fade\0Explode\0Fall\0Melt\0Unwrite\0");
-    ch |= ui::sliderRow("Leave time", &s.outTime, 0.03f, 1.5f, d.outTime, "%.2f s");
-    ch |= ui::sliderRow("Bounce", &s.bounce, 0, 2, d.bounce, "%.2f", "Pumps on the beat");
-    ch |= ui::sliderRow("Shake", &s.shake, 0, 2, d.shake, "%.2f", "Kicks on every word");
-    ch |= ui::sliderRow("Color split", &s.split, 0, 2, d.split);
-    ch |= ui::sliderRow("Wave", &s.wave, 0, 1.5f, d.wave);
-    ch |= ui::sliderRow("Tilt", &s.tilt, 0, 1.5f, d.tilt, "%.2f", "Each word sits a little crooked");
-    ch |= ui::sliderRow("Beat lock", &s.beatLock, 0, 1, d.beatLock, "%.2f", "0 = exactly as sung, 1 = snapped to the beat grid");
-    ui::rowLabel("Grid");
-    const char* gr[] = {"1/8", "Triplet", "1/16"};
-    ch |= ui::segmented("grid", &s.grid, gr, 3);
-
-    ui::section("LAYOUT");
-    ui::rowLabel("Shape");
-    ch |= ImGui::Combo("##lay", &s.layout, "Stacked build\0One word\0Full line\0Scattered\0");
-    ch |= ui::sliderRow("Size", &s.size, 0.2f, 3, d.size);
-    ch |= ui::sliderRow("Width", &s.width, 0.2f, 1, d.width);
-    ch |= ui::sliderRow("Left / right", &s.x, -1, 1, d.x);
-    ch |= ui::sliderRow("Up / down", &s.y, -1, 1, d.y);
-    ch |= ui::sliderRow("Angle", &s.angle, -45, 45, d.angle, "%.0f deg");
-    if (s.layout == int(LyLayout::Scatter)) ch |= ui::sliderRow("Chaos", &s.scatter, 0, 1.5f, d.scatter);
-    else ch |= ui::sliderRow("Row spacing", &s.spacing, 0.6f, 1.6f, d.spacing);
-    ch |= ui::sliderRow("Key words", &s.key, 0, 1.5f, d.key, "%.2f", "How much bigger key words get");
-    ui::rowLabel("Capitals", s.upper);
-    ch |= ImGui::Checkbox("##up", &s.upper);
-
-    ui::section("COLOR");
-    ui::rowLabel("Fill");
-    ch |= ImGui::Combo("##fill", &s.fill, "Solid\0Gradient\0Fire\0Chrome\0");
-    if (s.fill != int(LyFill::Fire)) ch |= ui::colorRow("Letters", s.col);
-    if (s.fill == int(LyFill::Gradient)) ch |= ui::colorRow("Bottom", s.col2);
-    ch |= ui::sliderRow("Outline", &s.outline, 0, 1.5f, d.outline);
-    if (s.outline > 0) ch |= ui::colorRow("Outline color", s.outCol);
-    ch |= ui::sliderRow("Glow", &s.glow, 0, 2, d.glow);
-    ch |= ui::sliderRow("Glow radius", &s.glowRadius, 0.05f, 1, d.glowRadius);
-    if (s.glow > 0) ch |= ui::colorRow("Glow color", s.glowCol);
-    ui::rowLabel("Draw");
-    int un = s.under;
-    const char* o[] = {"On top", "In picture"};
-    if (ui::segmented("und", &un, o, 2)) { s.under = un; ch = true; }
-    if (s.under) ImGui::TextDisabled("ASCII, dither and effects change the words too.");
+    if (ui::section("Moves")) {
+        ui::rowLabel("Enter");
+        ch |= ui::combo("##in", &s.in, "None\0Pop\0Slam\0Drop\0Rise\0Spin\0Whip\0Flicker\0Random mix\0");
+        ch |= ui::sliderRow("Enter time", &s.inTime, 0.03f, 1, d.inTime, "%.2f s");
+        ui::rowLabel("Leave");
+        ch |= ui::combo("##out", &s.out, "Cut\0Fade\0Explode\0Fall\0Melt\0Unwrite\0");
+        ch |= ui::sliderRow("Leave time", &s.outTime, 0.03f, 1.5f, d.outTime, "%.2f s");
+        ch |= ui::sliderRow("Bounce", &s.bounce, 0, 2, d.bounce, "%.2f", "Pumps on the beat");
+        ch |= ui::sliderRow("Shake", &s.shake, 0, 2, d.shake, "%.2f", "Kicks on every word");
+        ch |= ui::sliderRow("Color split", &s.split, 0, 2, d.split);
+        ch |= ui::sliderRow("Wave", &s.wave, 0, 1.5f, d.wave);
+        ch |= ui::sliderRow("Tilt", &s.tilt, 0, 1.5f, d.tilt, "%.2f", "Each word sits a little crooked");
+        ch |= ui::sliderRow("Beat lock", &s.beatLock, 0, 1, d.beatLock, "%.2f", "0 = exactly as sung, 1 = snapped to the beat grid");
+        ui::rowLabel("Grid");
+        const char* gr[] = {"1/8", "Triplet", "1/16"};
+        ch |= ui::segmented("grid", &s.grid, gr, 3);
+    }
+    if (ui::section("Layout")) {
+        ui::rowLabel("Shape");
+        ch |= ui::combo("##lay", &s.layout, "Stacked build\0One word\0Full line\0Scattered\0");
+        ch |= ui::sliderRow("Size", &s.size, 0.2f, 3, d.size);
+        ch |= ui::sliderRow("Width", &s.width, 0.2f, 1, d.width);
+        ch |= ui::sliderRow("Left / right", &s.x, -1, 1, d.x);
+        ch |= ui::sliderRow("Up / down", &s.y, -1, 1, d.y);
+        ch |= ui::sliderRow("Angle", &s.angle, -45, 45, d.angle, "%.0f deg");
+        if (s.layout == int(LyLayout::Scatter)) ch |= ui::sliderRow("Chaos", &s.scatter, 0, 1.5f, d.scatter);
+        else ch |= ui::sliderRow("Row spacing", &s.spacing, 0.6f, 1.6f, d.spacing);
+        ch |= ui::sliderRow("Key words", &s.key, 0, 1.5f, d.key, "%.2f", "How much bigger key words get");
+        ch |= ui::toggleRow("Capitals", &s.upper);
+    }
+    if (ui::section("Color")) {
+        ui::rowLabel("Fill");
+        ch |= ui::combo("##fill", &s.fill, "Solid\0Gradient\0Fire\0Chrome\0");
+        if (s.fill != int(LyFill::Fire)) ch |= ui::colorRow("Letters", s.col);
+        if (s.fill == int(LyFill::Gradient)) ch |= ui::colorRow("Bottom", s.col2);
+        ch |= ui::sliderRow("Outline", &s.outline, 0, 1.5f, d.outline);
+        if (s.outline > 0) ch |= ui::colorRow("Outline color", s.outCol);
+        ch |= ui::sliderRow("Glow", &s.glow, 0, 2, d.glow);
+        ch |= ui::sliderRow("Glow radius", &s.glowRadius, 0.05f, 1, d.glowRadius);
+        if (s.glow > 0) ch |= ui::colorRow("Glow color", s.glowCol);
+        ui::rowLabel("Draw");
+        int un = s.under;
+        const char* o[] = {"On top", "In picture"};
+        if (ui::segmented("und", &un, o, 2)) { s.under = un; ch = true; }
+        if (s.under) ui::hint("ASCII, dither and effects change the words too.");
+    }
     return ch;
 }
 
@@ -180,7 +177,7 @@ void App::askLyrics(int clip) {
     const Clip* c = proj.find(clip);
     const Media* m = c && c->media ? proj.findMedia(c->media) : nullptr;
     if (!m || !m->audio) { notify("Pick a clip with sound first.", 3); return; }
-    if (scribe.busy()) { notify("Already writing lyrics. Watch it in the LYRICS tab.", 4); forceTab = TabLyrics; return; }
+    if (scribe.busy()) { notify("Already writing lyrics. Watch it under Lyrics.", 4); forceTab = TabLyrics; return; }
     lyricClip = clip;
     lyricPopup = true;
 }
@@ -192,7 +189,8 @@ void App::drawLyricPopup() {
     if (lyricPopup) { ImGui::OpenPopup("Auto lyrics"); lyricPopup = false; words.assign(20000, 0); }
     ImGui::SetNextWindowSize(ImVec2(470 * uiScale, 0));
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Auto lyrics", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    if (!ImGui::BeginPopupModal("Auto lyrics", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    ui::title("Auto lyrics");
     const Clip* c = proj.find(lyricClip);
     const Media* m = c ? proj.findMedia(c->media) : nullptr;
     if (!m) { ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return; }
@@ -200,7 +198,7 @@ void App::drawLyricPopup() {
     ImGui::Text("%s   (%s)", m->name.c_str(), fmtTime(c->dur, false).c_str());
     ImGui::TextDisabled("Listens to this clip, writes the words and times every syllable. Trim the clip first to do only part of a song.");
     ui::rowLabel("Language");
-    if (ImGui::BeginCombo("##lang", langs[lang][0])) {
+    if (ui::beginCombo("##lang", langs[lang][0])) {
         for (int i = 0; i < int(sizeof langs / sizeof langs[0]); ++i) if (ImGui::Selectable(langs[i][0], i == lang)) lang = i;
         ImGui::EndCombo();
     }
@@ -210,7 +208,7 @@ void App::drawLyricPopup() {
     ImGui::TextDisabled("With pasted lyrics the spelling is exactly yours and only the timing is heard. One line = one caption.");
     bool old = false;
     for (auto& tr : proj.tracks) for (auto& q : tr.clips) old |= q.caption() && q.owner == lyricClip;
-    if (old) ImGui::TextColored(ImVec4(1, 0.8f, 0.5f, 1), "Replaces the lyrics this clip already has.");
+    if (old) ImGui::TextColored(ui::warn(), "Replaces the lyrics this clip already has.");
     const bool ready = Transcriber::modelReady();
     if (!ready) ImGui::TextColored(ui::accent(), "First time only: downloads the lyrics model (%.0f MB). It runs on your PC; your music is never uploaded.", Transcriber::kModelMB);
     ImGui::PopTextWrapPos();
@@ -225,7 +223,7 @@ void App::drawLyricPopup() {
         forceTab = TabLyrics;
         ImGui::CloseCurrentPopup();
     }
-    if (ImGui::Button("Cancel", ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel", ImVec2(-1, 0)) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !escUsed)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -283,7 +281,7 @@ void App::tabLyrics() {
         if (accentButton("Auto lyrics...", ImVec2(-1, 0))) askLyrics(src);
         ImGui::EndDisabled();
         ImGui::PushTextWrapPos(0);
-        if (st == St::Failed) ImGui::TextColored(ImVec4(1, 0.7f, 0.45f, 1), "%s", scribe.error().c_str());
+        if (st == St::Failed) ImGui::TextColored(ui::warn(), "%s", scribe.error().c_str());
         else ImGui::TextDisabled(src ? "Or right-click any clip with sound." : "Add a song or a video with sound first.");
         ImGui::PopTextWrapPos();
     }
@@ -294,9 +292,8 @@ void App::tabLyrics() {
     std::vector<Ln> lines;
     for (auto& tr : proj.tracks) for (auto& c : tr.clips) if (c.caption()) lines.push_back({c.id, c.start});
     std::sort(lines.begin(), lines.end(), [](const Ln& a, const Ln& b) { return a.t < b.t; });
-    ui::section("WORDS");
     const double t = playT();
-    if (!lines.empty()) {
+    if (!lines.empty() && ui::section("Words")) {
         static int editing = 0;
         static char buf[512];
         ImGui::BeginChild("##lines", ImVec2(0, std::min(210.0f * uiScale, (float(lines.size()) + 0.5f) * ImGui::GetFrameHeightWithSpacing())), ImGuiChildFlags_None);
@@ -311,10 +308,17 @@ void App::tabLyrics() {
                 if (player->playing() && lastLine != l.id) { ImGui::SetScrollHereY(0.4f); lastLine = l.id; }
             }
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 7 * uiScale);
-            ImGui::PushFont(ui::gSmallFont);
-            ImGui::AlignTextToFramePadding();
-            if (ImGui::Selectable(fmtTime(c->start, false).c_str(), sel.count(l.id) > 0, 0, ImVec2(42 * uiScale, ImGui::GetFrameHeight()))) { sel = {l.id}; sylSel = -1; seek(c->start + 0.02); }
-            ImGui::PopFont();
+            {
+                const float bw = 44 * uiScale, bh = ImGui::GetFrameHeight();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("##go", ImVec2(bw, bh))) { sel = {l.id}; sylSel = -1; seek(c->start + 0.02); }
+                const bool hov = ImGui::IsItemHovered(), on = sel.count(l.id) > 0;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                if (on || hov) dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), on ? ui::accentU(0.24f) : ui::ink(0.11f), ImGui::GetStyle().FrameRounding);
+                const std::string at = fmtTime(c->start, false);
+                const ImVec2 ts = ui::gSmallFont->CalcTextSizeA(ui::gSmallFont->FontSize, FLT_MAX, 0, at.c_str());
+                dl->AddText(ui::gSmallFont, ui::gSmallFont->FontSize, ImVec2(std::floor(p.x + (bw - ts.x) * 0.5f), std::floor(p.y + (bh - ts.y) * 0.5f)), on ? ui::accentU() : ImGui::GetColorU32(ImGuiCol_TextDisabled), at.c_str());
+            }
             ImGui::SameLine();
             if (editing != l.id) std::snprintf(buf, sizeof buf, "%s", proj.captionText(*c).c_str());
             char show[512];
@@ -341,20 +345,23 @@ void App::tabLyrics() {
         dirty = hadInput = true;
     }
 
-    // ---- style ----
+    if (!lines.empty()) ui::hint("Click a time to jump there, or a line to fix its words. The look is on the right.");
+}
+
+void App::tabLyricStyle() {
     int which = 0;
     if (sel.size() == 1) if (const Clip* c = proj.find(*sel.begin())) if (c->caption()) which = c->style;
     which = std::clamp(which, 0, int(proj.styles.size()) - 1);
     LyricStyle& s = proj.styles[size_t(which)];
-    ui::section(which ? "STYLE: THIS CAPTION" : "STYLE: ALL LYRICS");
+    ui::hint(which ? "Changing only the picked caption." : "Changing every caption.");
     const std::string dir = joinPath(configDir(), "lyric presets");
     static std::vector<std::string> mine;
     static bool listed = false;
     if (!listed) { mine = listFiles(dir, "smlyric"); listed = true; }
     ui::rowLabel("Preset");
-    const float bw = 58 * uiScale;
+    const float bw = ImGui::GetFrameHeight();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::BeginCombo("##lp", "Choose a look...", ImGuiComboFlags_HeightLarge)) {
+    if (ui::beginCombo("##lp", "Choose a look", ImGuiComboFlags_HeightLarge)) {
         for (auto& p : kLyPresets) if (ImGui::Selectable(p.name)) { s = LyricStyle(); p.make(s); proj.findRhymes(); dirty = hadInput = true; }
         if (!mine.empty()) ImGui::Separator();
         std::string gone;
@@ -373,7 +380,7 @@ void App::tabLyrics() {
     }
     ImGui::SameLine();
     static char name[64];
-    if (ImGui::Button("Save##lp", ImVec2(bw, 0))) { name[0] = 0; ImGui::OpenPopup("##savelp"); }
+    if (iconButton("##savelb", Icon::Save, false, "Save this lyric look", 1)) { name[0] = 0; ImGui::OpenPopup("##savelp"); }
     if (ImGui::BeginPopup("##savelp")) {
         ImGui::TextUnformatted("Name this lyric look");
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -398,7 +405,7 @@ void App::tabLyrics() {
 // ---------------------------------------------------------------------------
 // Right-hand panel for one caption
 void App::captionInspector(Clip& c, bool& ch) {
-    ui::section("CAPTION");
+    ImGui::PushFont(ui::gBoldFont); ImGui::TextUnformatted("Caption"); ImGui::PopFont();
     static int editing = 0;
     static char buf[512];
     if (editing != c.id) std::snprintf(buf, sizeof buf, "%s", proj.captionText(c).c_str());
@@ -439,16 +446,16 @@ void App::captionInspector(Clip& c, bool& ch) {
             ch = true;
         }
     }
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(14, 10, 20, 255), 4);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::well(0.5f), 6 * uiScale);
     dl->PushClipRect(p, ImVec2(p.x + w, p.y + h), true);
     const double b0 = proj.beatAt(c, c.start);
-    for (double b = std::ceil(b0); proj.beatTime(c, b) < c.end() && b < b0 + 200; b += 1) dl->AddLine(ImVec2(X(proj.beatTime(c, b)), p.y), ImVec2(X(proj.beatTime(c, b)), p.y + h), IM_COL32(255, 255, 255, 38));
+    for (double b = std::ceil(b0); proj.beatTime(c, b) < c.end() && b < b0 + 200; b += 1) dl->AddLine(ImVec2(X(proj.beatTime(c, b)), p.y), ImVec2(X(proj.beatTime(c, b)), p.y + h), ui::ink(0.15f));
     ImGui::PushFont(ui::gSmallFont);
     for (size_t i = 0; i < c.syl.size(); ++i) {
         const Syl& y = c.syl[i];
         const float a = X(z + y.t), b = std::max(a + 3, X(z + y.t + y.dur) - 1);
         const float* rc = rhymeColor(st.palette, std::max(0, y.rhyme));
-        const ImVec4 col = y.rhyme >= 0 ? ImVec4(rc[0] * 0.55f, rc[1] * 0.55f, rc[2] * 0.55f, 1) : ImVec4(0.27f, 0.22f, 0.34f, 1);
+        const ImVec4 col = y.rhyme >= 0 ? ImVec4(rc[0] * 0.55f, rc[1] * 0.55f, rc[2] * 0.55f, 1) : ImVec4(0.34f, 0.31f, 0.40f, 1);
         dl->AddRectFilled(ImVec2(a, p.y + (y.word ? 4 : 9) * uiScale), ImVec2(b, p.y + h - 4 * uiScale), ImGui::GetColorU32(col), 3);
         if (int(i) == sylSel) dl->AddRect(ImVec2(a, p.y + (y.word ? 4 : 9) * uiScale), ImVec2(b, p.y + h - 4 * uiScale), IM_COL32(255, 245, 255, 255), 3, 0, 1.6f * uiScale);
         dl->PushClipRect(ImVec2(a, p.y), ImVec2(b, p.y + h), true);
@@ -457,7 +464,7 @@ void App::captionInspector(Clip& c, bool& ch) {
     }
     ImGui::PopFont();
     const float px = X(playT());
-    dl->AddLine(ImVec2(px, p.y), ImVec2(px, p.y + h), IM_COL32(255, 240, 255, 230), 1.4f * uiScale);
+    dl->AddLine(ImVec2(px, p.y), ImVec2(px, p.y + h), ui::ink(0.9f), 1.4f * uiScale);
     dl->PopClipRect();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsItemActive()) ImGui::SetTooltip("Click a syllable to change it, drag it to retime it");
 
@@ -469,7 +476,7 @@ void App::captionInspector(Clip& c, bool& ch) {
 
     if (sylSel >= 0) {
         Syl& y = c.syl[size_t(sylSel)];
-        ui::section("SYLLABLE");
+        ui::section("Syllable");
         char s[64];
         std::snprintf(s, sizeof s, "%s", y.text.c_str());
         ui::rowLabel("Text");
@@ -483,34 +490,32 @@ void App::captionInspector(Clip& c, bool& ch) {
             if (ImGui::InvisibleButton("##rc", ImVec2(sz, ImGui::GetFrameHeight()))) { y.rhyme = g; y.fixed = true; ch = true; }
             const ImVec2 ce(q.x + sz / 2, q.y + ImGui::GetFrameHeight() / 2);
             const float* rc = rhymeColor(st.palette, std::max(0, g));
-            if (g < 0) dl->AddCircle(ce, sz * 0.36f, IM_COL32(150, 140, 165, 255), 0, 1.5f); else dl->AddCircleFilled(ce, sz * 0.40f, ImGui::GetColorU32(ImVec4(rc[0], rc[1], rc[2], 1)));
-            if (y.rhyme == g) dl->AddCircle(ce, sz * 0.5f, IM_COL32_WHITE, 0, 1.6f);
+            if (g < 0) dl->AddCircle(ce, sz * 0.36f, ui::ink(0.5f), 0, 1.5f); else dl->AddCircleFilled(ce, sz * 0.40f, ImGui::GetColorU32(ImVec4(rc[0], rc[1], rc[2], 1)));
+            if (y.rhyme == g) dl->AddCircle(ce, sz * 0.5f, ui::ink(), 0, 1.6f);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(g < 0 ? "No rhyme" : "Rhyme color");
             ImGui::PopID();
         }
         size_t a = size_t(sylSel), e = a + 1;
         while (a > 0 && !c.syl[a].word) --a;
         while (e < c.syl.size() && !c.syl[e].word) ++e;
-        ui::rowLabel("Key word", y.key);
         bool key = y.key;
-        if (ImGui::Checkbox("##key", &key)) { for (size_t i = a; i < e; ++i) c.syl[i].key = key; ch = true; }
+        if (ui::toggleRow("Key word", &key, "Key words are drawn bigger")) { for (size_t i = a; i < e; ++i) c.syl[i].key = key; ch = true; }
         if (y.fixed && ImGui::SmallButton("Find this rhyme automatically")) { y.fixed = false; proj.findRhymes(); ch = true; }
     }
 
-    ui::section("LOOK");
-    bool own = c.style != 0;
-    ui::rowLabel("Own style", own);
-    if (ImGui::Checkbox("##own", &own)) {
-        if (own) { const LyricStyle copy = proj.styles[size_t(c.style)]; proj.styles.push_back(copy); c.style = int(proj.styles.size()) - 1; }
-        else c.style = 0;
-        ch = true;
+    if (ui::section("Placement")) {
+        bool own = c.style != 0;
+        if (ui::toggleRow("Own style", &own, "Give this caption its own look")) {
+            if (own) { const LyricStyle copy = proj.styles[size_t(c.style)]; proj.styles.push_back(copy); c.style = int(proj.styles.size()) - 1; }
+            else c.style = 0;
+            ch = true;
+        }
+        if (ui::quietButton("Edit its look", ImVec2(-1, 0))) forceTab = TabLyricStyle;
+        ch |= ui::sliderRow("Size", &c.scale, 0.2f, 3, 1, "%.2f");
+        ch |= ui::sliderRow("Left / right", &c.x, -1, 1, 0, "%.2f");
+        ch |= ui::sliderRow("Up / down", &c.y, -1, 1, 0, "%.2f");
+        ch |= ui::sliderRow("Opacity", &c.opacity, 0, 1, 1, "%.2f");
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Edit look")) forceTab = TabLyrics;
-    ch |= ui::sliderRow("Size", &c.scale, 0.2f, 3, 1, "%.2f");
-    ch |= ui::sliderRow("Left / right", &c.x, -1, 1, 0, "%.2f");
-    ch |= ui::sliderRow("Up / down", &c.y, -1, 1, 0, "%.2f");
-    ch |= ui::sliderRow("Opacity", &c.opacity, 0, 1, 1, "%.2f");
 }
 
 // ---------------------------------------------------------------------------
