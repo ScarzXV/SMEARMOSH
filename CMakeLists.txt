@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SMEARMOSH VERSION 0.8.0 LANGUAGES C CXX)
+project(SMEARMOSH VERSION 0.9.0 LANGUAGES C CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -70,7 +70,7 @@ target_link_libraries(smearmosh_core PUBLIC imgui_core)
 
 # ---- SMEARMOSH --------------------------------------------------------------
 set(APP_SOURCES
-  src/main.cpp src/app.cpp src/panels.cpp src/timeline.cpp src/ui.cpp src/project.cpp src/compositor.cpp src/mosh.cpp
+  src/main.cpp src/app.cpp src/panels.cpp src/settings_ui.cpp src/timeline.cpp src/ui.cpp src/theme.cpp src/glass.cpp src/embed_ui.c src/project.cpp src/compositor.cpp src/mosh.cpp
   src/player.cpp src/audio.cpp src/media_cache.cpp src/media_source.cpp src/decoder.cpp src/encoder.cpp src/replay.cpp
   src/gif.cpp src/updater.cpp src/phonetics.cpp src/transcribe.cpp src/lyrics.cpp src/lyrics_ui.cpp src/embed_lyrics.c src/renderer_gpu.cpp src/vcam.cpp src/platform.cpp src/image_io.cpp)
 if(WIN32)
@@ -80,6 +80,8 @@ add_executable(smearmosh ${APP_SOURCES})
 target_link_libraries(smearmosh PRIVATE smearmosh_core glfw glad imgui whisper)
 set_source_files_properties(src/embed_lyrics.c PROPERTIES COMPILE_DEFINITIONS SM_LYRIC_ASSETS="${CMAKE_SOURCE_DIR}/assets/lyrics"
   OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/lyrics/cmudict.bin")
+set_source_files_properties(src/embed_ui.c PROPERTIES COMPILE_DEFINITIONS SM_UI_ASSETS="${CMAKE_SOURCE_DIR}/assets/ui"
+  OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/ui/icons.ttf")
 if(TARGET PkgConfig::FFMPEG)
   target_link_libraries(smearmosh PRIVATE PkgConfig::FFMPEG)
 else()

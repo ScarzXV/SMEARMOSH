@@ -17,69 +17,6 @@ std::string fmtTime(double t, bool cents) {
     return b;
 }
 
-void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float r, ImU32 col) {
-    const float th = std::max(1.3f, r * 0.22f);
-    auto P = [&](float x, float y) { return ImVec2(c.x + x * r, c.y + y * r); };
-    auto line = [&](float a, float b, float x, float y) { dl->AddLine(P(a, b), P(x, y), col, th); };
-    auto tri = [&](float x, float d) { dl->AddTriangleFilled(P(x - d * 0.8f, -1), P(x - d * 0.8f, 1), P(x + d * 0.9f, 0), col); };
-    auto bar = [&](float x) { dl->AddRectFilled(P(x - 0.18f, -1), P(x + 0.18f, 1), col); };
-    auto arc = [&](float x, float y, float rad, float a, float b) { dl->PathArcTo(P(x, y), rad * r, a, b, 14); dl->PathStroke(col, 0, th); };
-    const float pi = 3.14159265f;
-    switch (icon) {
-        case Icon::ToStart: bar(-0.9f); tri(0.25f, -1); break;
-        case Icon::PrevFrame: tri(-0.2f, -1); bar(0.85f); break;
-        case Icon::Play: tri(0.1f, 1); break;
-        case Icon::Pause: bar(-0.45f); bar(0.45f); break;
-        case Icon::NextFrame: bar(-0.85f); tri(0.2f, 1); break;
-        case Icon::ToEnd: tri(-0.25f, 1); bar(0.9f); break;
-        case Icon::Undo: arc(0.1f, 0.25f, 0.8f, -pi * 0.85f, pi * 0.35f); dl->AddTriangleFilled(P(-1.15f, -0.45f), P(-0.15f, -0.45f), P(-0.75f, 0.35f), col); break;
-        case Icon::Redo: arc(-0.1f, 0.25f, 0.8f, pi * 0.65f, pi * 1.85f); dl->AddTriangleFilled(P(1.15f, -0.45f), P(0.15f, -0.45f), P(0.75f, 0.35f), col); break;
-        case Icon::Select: { const ImVec2 v[] = {P(-0.6f, -1), P(0.75f, 0.25f), P(0.1f, 0.3f), P(-0.6f, 0.95f)}; dl->AddConcavePolyFilled(v, 4, col); } break;
-        case Icon::Blade: { const ImVec2 v[] = {P(-0.55f, -1), P(0.55f, -1), P(0.55f, 0.45f), P(-0.55f, 1)}; dl->AddPolyline(v, 4, col, ImDrawFlags_Closed, th); line(-0.55f, -0.45f, 0.55f, -0.45f); } break;
-        case Icon::Split: line(0, -1.1f, 0, 1.1f); line(-0.45f, -0.7f, -1, -0.7f); line(-1, -0.7f, -1, 0.7f); line(-1, 0.7f, -0.45f, 0.7f); line(0.45f, -0.7f, 1, -0.7f); line(1, -0.7f, 1, 0.7f); line(1, 0.7f, 0.45f, 0.7f); break;
-        case Icon::CutLeft: line(0, -1.1f, 0, 1.1f); dl->AddRectFilled(P(0.4f, -0.75f), P(1.1f, 0.75f), col, 1); for (float y : {-0.7f, 0.0f, 0.7f}) line(-1.0f, y, -0.55f, y); break;
-        case Icon::CutRight: line(0, -1.1f, 0, 1.1f); dl->AddRectFilled(P(-1.1f, -0.75f), P(-0.4f, 0.75f), col, 1); for (float y : {-0.7f, 0.0f, 0.7f}) line(0.55f, y, 1.0f, y); break;
-        case Icon::Trash: line(-0.9f, -0.65f, 0.9f, -0.65f); line(-0.3f, -1, 0.3f, -1); dl->AddRect(P(-0.65f, -0.65f), P(0.65f, 1), col, 1, 0, th); line(-0.2f, -0.2f, -0.2f, 0.6f); line(0.2f, -0.2f, 0.2f, 0.6f); break;
-        case Icon::Magnet: arc(0, 0.1f, 0.75f, 0, pi); line(-0.75f, 0.1f, -0.75f, -0.9f); line(0.75f, 0.1f, 0.75f, -0.9f); line(-1.05f, -0.5f, -0.45f, -0.5f); line(0.45f, -0.5f, 1.05f, -0.5f); break;
-        case Icon::Snap: line(0, -1.1f, 0, 1.1f); line(-1.1f, 0, -0.35f, 0); line(1.1f, 0, 0.35f, 0); line(-0.65f, -0.35f, -0.3f, 0); line(-0.65f, 0.35f, -0.3f, 0); line(0.65f, -0.35f, 0.3f, 0); line(0.65f, 0.35f, 0.3f, 0); break;
-        case Icon::Link: dl->AddRect(P(-1.15f, -0.4f), P(0.15f, 0.4f), col, 0.4f * r, 0, th); dl->AddRect(P(-0.15f, -0.4f), P(1.15f, 0.4f), col, 0.4f * r, 0, th); break;
-        case Icon::Skim: line(0, -1.1f, 0, 1.1f); dl->AddTriangleFilled(P(-0.45f, -1.1f), P(0.45f, -1.1f), P(0, -0.45f), col); for (float x : {-0.95f, 0.95f}) line(x, -0.1f, x, 0.9f); break;
-        case Icon::Marker: { const ImVec2 v[] = {P(-0.6f, -1), P(0.6f, -1), P(0.6f, 0.95f), P(0, 0.4f), P(-0.6f, 0.95f)}; dl->AddPolyline(v, 5, col, ImDrawFlags_Closed, th); } break;
-        case Icon::Eye: case Icon::EyeOff:
-            arc(0, 0.75f, 1.25f, -pi * 0.83f, -pi * 0.17f); arc(0, -0.75f, 1.25f, pi * 0.17f, pi * 0.83f); dl->AddCircleFilled(P(0, 0), r * 0.32f, col);
-            if (icon == Icon::EyeOff) line(-0.95f, 0.95f, 0.95f, -0.95f);
-            break;
-        case Icon::Speaker: case Icon::SpeakerOff: {
-            const ImVec2 v[] = {P(-1, -0.35f), P(-0.55f, -0.35f), P(0, -0.85f), P(0, 0.85f), P(-0.55f, 0.35f), P(-1, 0.35f)};
-            dl->AddConcavePolyFilled(v, 6, col);
-            if (icon == Icon::Speaker) { arc(0.1f, 0, 0.45f, -0.9f, 0.9f); arc(0.1f, 0, 0.9f, -0.9f, 0.9f); }
-            else { line(0.35f, -0.4f, 1.05f, 0.4f); line(1.05f, -0.4f, 0.35f, 0.4f); }
-        } break;
-        case Icon::Lock: case Icon::Unlock:
-            dl->AddRectFilled(P(-0.7f, -0.1f), P(0.7f, 0.95f), col, 1.5f);
-            if (icon == Icon::Lock) { arc(0, -0.2f, 0.45f, -pi, 0); } else { arc(0.45f, -0.35f, 0.45f, -pi, 0); }
-            break;
-        case Icon::Loop: arc(0, 0, 0.85f, -pi * 0.3f, pi * 1.35f); dl->AddTriangleFilled(P(-0.1f, -1.25f), P(-0.1f, -0.25f), P(0.65f, -0.8f), col); break;
-        case Icon::Fit: line(-1.05f, -0.8f, -1.05f, 0.8f); line(1.05f, -0.8f, 1.05f, 0.8f); line(-0.75f, 0, 0.75f, 0); line(-0.75f, 0, -0.35f, -0.4f); line(-0.75f, 0, -0.35f, 0.4f); line(0.75f, 0, 0.35f, -0.4f); line(0.75f, 0, 0.35f, 0.4f); break;
-    }
-}
-
-bool iconButton(const char* id, Icon icon, bool on, const char* tip, float width) {
-    const float s = ImGui::GetFrameHeight();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(s * width, s));
-    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive(), dis = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
-    const ImVec2 q = ImGui::GetItemRectMax();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (on || hov || act)
-        dl->AddRectFilled(p, q, on ? ImGui::GetColorU32(ui::accent(act ? 0.9f : hov ? 0.65f : 0.45f)) : ImGui::GetColorU32(act ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered), ImGui::GetStyle().FrameRounding);
-    drawIcon(dl, icon, ImVec2((p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f), s * 0.23f, ImGui::GetColorU32(dis ? ImGuiCol_TextDisabled : ImGuiCol_Text));
-    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
-    return pressed;
-}
-
-// ---------------------------------------------------------------------------
-// Editing commands
 std::set<int> App::target(double t) const {
     if (!sel.empty()) return sel;
     for (auto& c : proj.tracks[proj.mainTrack()].clips) if (c.covers(t)) return {c.id};
@@ -225,12 +162,13 @@ void App::shortcuts() {
         if (key(ImGuiKey_O)) { requestOpen(openMediaDialog()); return; }
         if (key(ImGuiKey_I)) { openFiles(openMediaDialog(), false); return; }
         if (key(ImGuiKey_S)) savePngNow();
-        if (key(ImGuiKey_E)) startExport();
+        if (key(ImGuiKey_E)) exportPopup = true;
         if (key(ImGuiKey_N)) askNew = true;
         if (key(ImGuiKey_K) && settings.clipBuffer) openClipPopup = true;
     }
     if (c && sh && idle && key(ImGuiKey_R)) toggleRecording();
     if (!c && !sh && key(ImGuiKey_F)) { zoom = 1; pan = ImVec2(0, 0); }
+    if (!c && !sh && key(ImGuiKey_H)) panels = !panels;
     if (!idle || camOn() || tl.mode != Timeline::None) return;
     if (c && key(ImGuiKey_Z, true)) { if (sh) redo(); else undo(); return; }
     if (c && key(ImGuiKey_Y, true)) { redo(); return; }
@@ -329,14 +267,17 @@ static void clipText(ImDrawList* dl, ImVec2 a, float maxX, ImU32 col, const char
 
 void App::tabMedia() {
     ImGui::BeginDisabled(exp.active);
-    if (accentButton("Import files...", ImVec2(-1, 0))) openFiles(openMediaDialog(), false);
+    const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (accentButton("Import", ImVec2(half, 0))) openFiles(openMediaDialog(), false);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Photos, videos and sounds (Ctrl+I)\nYou can also drop files anywhere on the window");
+    ImGui::SameLine();
+    if (ImGui::Button(camOn() ? "Stop camera" : "Use camera", ImVec2(half, 0))) startCamera();
     ImGui::EndDisabled();
     if (proj.media.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Photos, videos and sounds you add show up here. Drag them onto the timeline, or double-click to add them to the end.");
-        ImGui::PopTextWrapPos();
+        ui::hint("Photos, videos and sounds you add show up here. Drag them onto the timeline, or double-click to add them to the end.");
         return;
     }
+    ImGui::Dummy(ImVec2(0, 1));
     const float h = 50 * uiScale;
     int drop = 0;
     for (size_t i = 0; i < proj.media.size(); ++i) {
@@ -347,10 +288,11 @@ void App::tabMedia() {
         ImGui::InvisibleButton("##m", ImVec2(w, h));
         const bool hov = ImGui::IsItemHovered();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(hov ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 5);
-        const ImVec2 t0(p.x + 4, p.y + 4), t1(p.x + 4 + (h - 8) * 1.6f, p.y + h - 4);
-        dl->AddRectFilled(t0, t1, IM_COL32(12, 9, 18, 255), 3);
-        if (m.kind == MediaKind::Audio) drawIcon(dl, Icon::Speaker, ImVec2((t0.x + t1.x) / 2, (t0.y + t1.y) / 2), 8 * uiScale, IM_COL32(110, 220, 190, 255));
+        const float rd = ImGui::GetStyle().FrameRounding;
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::ink(hov ? 0.14f : 0.07f), rd);
+        const ImVec2 t0(p.x + 5, p.y + 5), t1(p.x + 5 + (h - 10) * 1.6f, p.y + h - 5);
+        dl->AddRectFilled(t0, t1, IM_COL32(0, 0, 0, 120), std::max(2.0f, rd - 5));
+        if (m.kind == MediaKind::Audio) drawIcon(dl, Icon::Speaker, ImVec2((t0.x + t1.x) / 2, (t0.y + t1.y) / 2), 7 * uiScale, IM_COL32(110, 220, 190, 255));
         else {
             auto it = cache.get(m);
             if (unsigned tex = stripTexture(*it)) {
@@ -358,7 +300,7 @@ void App::tabMedia() {
                 cellUv(*it, it->count / 3, a, b);
                 const float k = std::min((t1.x - t0.x) / it->cw, (t1.y - t0.y) / it->ch), iw = it->cw * k, ih = it->ch * k;
                 const ImVec2 c((t0.x + t1.x) / 2, (t0.y + t1.y) / 2);
-                dl->AddImage((ImTextureID)(intptr_t)tex, ImVec2(c.x - iw / 2, c.y - ih / 2), ImVec2(c.x + iw / 2, c.y + ih / 2), a, b);
+                dl->AddImageRounded((ImTextureID)(intptr_t)tex, ImVec2(c.x - iw / 2, c.y - ih / 2), ImVec2(c.x + iw / 2, c.y + ih / 2), a, b, IM_COL32_WHITE, std::max(2.0f, rd - 5));
             }
         }
         const float line = ImGui::GetTextLineHeight();
@@ -367,7 +309,9 @@ void App::tabMedia() {
         if (m.kind == MediaKind::Image) std::snprintf(info, sizeof info, "Photo  %d x %d", m.w, m.h);
         else if (m.kind == MediaKind::Audio) std::snprintf(info, sizeof info, "Sound  %s", fmtTime(m.dur, false).c_str());
         else std::snprintf(info, sizeof info, "%s  %d x %d%s", fmtTime(m.dur, false).c_str(), m.w, m.h, m.audio ? "" : "  no sound");
-        clipText(dl, ImVec2(t1.x + 8, p.y + h / 2 + 1), p.x + w - 6, ImGui::GetColorU32(ImGuiCol_TextDisabled), info);
+        ImGui::PushFont(ui::gSmallFont);
+        clipText(dl, ImVec2(t1.x + 8, p.y + h / 2 + 2), p.x + w - 6, ImGui::GetColorU32(ImGuiCol_TextDisabled), info);
+        ImGui::PopFont();
         if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !exp.active) { stopCamera(); sel = {proj.addMediaClip(m, m.kind == MediaKind::Audio ? playT() : -1)}; afterEdit(); }
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload("SM_MEDIA", &m.id, sizeof m.id);
@@ -390,11 +334,11 @@ void App::tabMedia() {
 }
 
 void App::tabTimed() {
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Drag a block onto the part of the video it should change, then trim its ends. Double-click adds it at the playhead.");
-    ImGui::PopTextWrapPos();
-    for (const char* group : {"DATAMOSH", "STYLE", "LOOK", "MOTION"}) {
-        ui::section(group);
+    ui::hint("Drag a block onto the part of the video it should change. Double-click adds it at the playhead.");
+    static const char* names[][2] = {{"DATAMOSH", "Datamosh"}, {"STYLE", "Style"}, {"LOOK", "Light and color"}, {"MOTION", "Motion"}};
+    for (auto& gn : names) {
+        const char* group = gn[0];
+        if (!ui::section(gn[1])) continue;
         const float gap = 6 * uiScale, w = (ImGui::GetContentRegionAvail().x - gap) / 2, h = ImGui::GetFrameHeight() * 1.35f;
         int col = 0;
         for (int i = 0; i < int(FxType::Count); ++i) {
@@ -406,9 +350,9 @@ void App::tabTimed() {
             ImGui::InvisibleButton("##fx", ImVec2(w, h));
             const bool hov = ImGui::IsItemHovered();
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), rgba(d.rgb, hov ? 0.42f : 0.27f), 5);
-            dl->AddRectFilled(p, ImVec2(p.x + 4 * uiScale, p.y + h), rgba(d.rgb, 1), 5, ImDrawFlags_RoundCornersLeft);
-            dl->AddText(ImVec2(p.x + 13 * uiScale, p.y + (h - ImGui::GetFontSize()) / 2), ImGui::GetColorU32(ImGuiCol_Text), d.name);
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), rgba(d.rgb, 1, hov ? 110 : 62), ImGui::GetStyle().FrameRounding);
+            dl->AddCircleFilled(ImVec2(p.x + 13 * uiScale, p.y + h / 2), 3.6f * uiScale, rgba(d.rgb, ui::light() ? 0.8f : 1));
+            dl->AddText(ImVec2(p.x + 23 * uiScale, p.y + std::floor((h - ImGui::GetFontSize()) / 2)), ImGui::GetColorU32(ImGuiCol_Text), d.name);
             if (ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("SM_FX", &i, sizeof i);
                 ImGui::TextUnformatted(d.name);
@@ -427,26 +371,24 @@ void App::tabTimed() {
 
 // ---------------------------------------------------------------------------
 // Clip / block settings (right side)
-void App::drawInspector(float x, float y, float w, float h) {
-    ImGui::SetNextWindowPos(ImVec2(x, y));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
-    ImGui::Begin("##inspector", nullptr, ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+void App::tabClip() {
+    if (sel.empty()) {
+        ui::hint("Click something on the timeline to change its speed, size, sound or fade.");
+        return;
+    }
     ImGui::BeginDisabled(exp.active || tl.mode != Timeline::None);
     int ti = 0;
     Clip* c = proj.find(*sel.begin(), &ti);
     bool ch = false;
     if (sel.size() > 1 || !c) {
-        ui::section("SELECTION");
-        ImGui::Text("%d clips selected", int(sel.size()));
+        ImGui::PushFont(ui::gBoldFont); ImGui::Text("%d selected", int(sel.size())); ImGui::PopFont();
     } else if (c->caption()) {
         captionInspector(*c, ch);
         c = proj.find(*sel.begin(), &ti);
     } else if (!c->media) {
         const FxDef& d = fxDef(c->fx);
-        ui::section(d.name);
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", d.tip);
-        ImGui::PopTextWrapPos();
+        ImGui::PushFont(ui::gBoldFont); ImGui::TextUnformatted(d.name); ImGui::PopFont();
+        ui::hint(d.tip);
         const FxDef& def = d;
         for (int i = 0; i < d.n; ++i) ch |= ui::sliderRow(d.p[i].name, &c->p[i], d.p[i].lo, d.p[i].hi, def.p[i].def, d.p[i].fmt, d.p[i].tip);
         const char* cm[] = {"Ink", "Source"};
@@ -454,7 +396,7 @@ void App::drawInspector(float x, float y, float w, float h) {
             const auto& sets = charsets();
             c->mode = std::clamp(c->mode, 0, int(sets.size()) - 1);
             ui::rowLabel("Characters");
-            if (ImGui::BeginCombo("##cs", sets[c->mode].name)) {
+            if (ui::beginCombo("##cs", sets[c->mode].name)) {
                 for (int i = 0; i < int(sets.size()); ++i) if (ImGui::Selectable(sets[i].name, i == c->mode)) { c->mode = i; ch = true; }
                 ImGui::EndCombo();
             }
@@ -469,7 +411,7 @@ void App::drawInspector(float x, float y, float w, float h) {
             if (!c->colorMode) ch |= ui::colorRow("Ink", c->ink);
         } else if (c->fx == FxType::Dither) {
             ui::rowLabel("Pattern");
-            if (ImGui::BeginCombo("##dt", ditherTypeName(c->mode))) {
+            if (ui::beginCombo("##dt", ditherTypeName(c->mode))) {
                 for (int i = 0; i < int(DitherType::Count); ++i) if (ImGui::Selectable(ditherTypeName(i), i == c->mode)) { c->mode = i; ch = true; }
                 ImGui::EndCombo();
             }
@@ -482,27 +424,25 @@ void App::drawInspector(float x, float y, float w, float h) {
             ch |= ui::segmented("ps", &c->mode, sh, 3);
         }
         if (c->fx != FxType::Ascii && c->fx != FxType::Dither && c->fx != FxType::Invert) {
-            ui::section("EASE");
             const float half = float(std::min(5.0, c->dur));
-            ch |= ui::sliderRow("Fade in", &c->fadeIn, 0, half, 0, "%.2f s");
-            ch |= ui::sliderRow("Fade out", &c->fadeOut, 0, half, 0, "%.2f s");
+            if (ui::section("Ease")) {
+                ch |= ui::sliderRow("Fade in", &c->fadeIn, 0, half, 0, "%.2f s");
+                ch |= ui::sliderRow("Fade out", &c->fadeOut, 0, half, 0, "%.2f s");
+            }
         }
     } else {
         const Media* m = proj.findMedia(c->media);
         const bool sound = m && m->audio, pic = m && m->kind != MediaKind::Audio && proj.tracks[ti].kind == TrackKind::Video, still = m && m->kind == MediaKind::Image;
-        ui::section(pic ? still ? "PHOTO" : "VIDEO" : "SOUND");
         ImGui::PushTextWrapPos(0);
+        ImGui::PushFont(ui::gBoldFont);
         ImGui::TextUnformatted(m ? m->name.c_str() : "Missing file");
-        if (m && !fileExists(m->path)) ImGui::TextColored(ImVec4(1, 0.6f, 0.4f, 1), "This file was moved or deleted.");
+        ImGui::PopFont();
+        if (m && !fileExists(m->path)) ImGui::TextColored(ui::warn(), "This file was moved or deleted.");
         ImGui::PopTextWrapPos();
         if (!still) {
             float sp = c->speed;
-            if (focusSpeed) { ImGui::SetKeyboardFocusHere(); }
-            ui::rowLabel("Speed", sp != 1);
             if (focusSpeed) { ImGui::SetKeyboardFocusHere(); focusSpeed = false; }
-            if (ImGui::SliderFloat("##speed", &sp, 0.1f, 10.0f, "%.2fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {}
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) sp = 1;
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Right-click for normal speed, Ctrl+click to type\nSound changes pitch with speed");
+            ui::sliderRow("Speed", &sp, 0.1f, 10.0f, 1, "%.2fx", "Sound changes pitch with speed", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             if (sp != c->speed) {
                 const double zero = c->start - c->in / c->speed, was = c->speed;
                 const int cid = c->id;
@@ -517,29 +457,29 @@ void App::drawInspector(float x, float y, float w, float h) {
                 ch = true;
             }
         }
-        if (pic) {
-            ui::section("PICTURE");
+        if (pic && ui::section("Picture")) {
             ch |= ui::sliderRow("Size", &c->scale, 0.05f, 4, 1, "%.2f");
             ch |= ui::sliderRow("Left / right", &c->x, -1, 1, 0, "%.2f");
             ch |= ui::sliderRow("Up / down", &c->y, -1, 1, 0, "%.2f");
             ch |= ui::sliderRow("Opacity", &c->opacity, 0, 1, 1, "%.2f");
             ui::rowLabel("Blend", c->blend != 0);
-            ch |= ImGui::Combo("##bl", &c->blend, "Normal\0Screen\0Add\0Multiply\0");
+            ch |= ui::combo("##bl", &c->blend, "Normal\0Screen\0Add\0Multiply\0");
         }
-        if (sound) {
-            ui::section("VOLUME");
+        if (sound && ui::section("Sound")) {
             ch |= ui::sliderRow("Volume", &c->volume, 0, 2, 1, "%.2f");
-            ui::rowLabel("Mute", c->muted);
-            ch |= ImGui::Checkbox("##mu", &c->muted);
+            ch |= ui::toggleRow("Mute", &c->muted);
         }
-        ui::section("FADE");
         const float half = float(std::min(10.0, c->dur));
-        ch |= ui::sliderRow("Fade in", &c->fadeIn, 0, half, 0, "%.2f s", "Picture and sound");
-        ch |= ui::sliderRow("Fade out", &c->fadeOut, 0, half, 0, "%.2f s", "Picture and sound");
+        if (ui::section("Fade")) {
+            ch |= ui::sliderRow("Fade in", &c->fadeIn, 0, half, 0, "%.2f s", "Picture and sound");
+            ch |= ui::sliderRow("Fade out", &c->fadeOut, 0, half, 0, "%.2f s", "Picture and sound");
+        }
     }
     if (c && sel.size() == 1) {
         ImGui::Spacing();
-        ImGui::TextDisabled("%s  to  %s   (%.2f s)", fmtTime(c->start).c_str(), fmtTime(c->end()).c_str(), c->dur);
+        ImGui::PushFont(ui::gSmallFont);
+        ImGui::TextDisabled("%s to %s, %.2f s", fmtTime(c->start).c_str(), fmtTime(c->end()).c_str(), c->dur);
+        ImGui::PopFont();
         const float hw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
         if (ImGui::Button(c->off ? "Turn on" : "Turn off", ImVec2(hw, 0))) { c->off = !c->off; ch = true; }
         ImGui::SameLine();
@@ -547,7 +487,6 @@ void App::drawInspector(float x, float y, float w, float h) {
     } else if (sel.size() > 1 && ImGui::Button("Delete all", ImVec2(-1, 0))) deleteSel();
     if (ch) dirty = hadInput = true;
     ImGui::EndDisabled();
-    ImGui::End();
 }
 
 void App::clipMenu() {
@@ -575,59 +514,43 @@ void App::clipMenu() {
 
 // ---------------------------------------------------------------------------
 float App::timelineHeight(float avail) const {
-    const float tab = 24 * uiScale;
-    return settings.showTimeline ? std::clamp(settings.timelineH * uiScale, 150 * uiScale, std::max(150 * uiScale, avail - 180 * uiScale)) : tab;
+    const float bar = ImGui::GetFrameHeight() + 16 * uiScale;
+    return settings.showTimeline ? std::clamp(settings.timelineH * uiScale, 160 * uiScale, std::max(160 * uiScale, avail - 200 * uiScale)) : bar;
 }
 
 void App::drawTimeline(float x, float y, float w, float h) {
     tlMin = ImVec2(x, y); tlMax = ImVec2(x + w, y + h);
-    ImGui::SetNextWindowPos(ImVec2(x, y));
-    ImGui::SetNextWindowSize(ImVec2(w, h));
+    const float S = uiScale, gut = 8 * S;
+    ui::glass(ImGui::GetBackgroundDrawList(), ImVec2(x, y), ImVec2(x + w, y + h), ui::theme().round * S);
+    ImGui::SetNextWindowPos(ImVec2(x, y - gut));   // the gap above belongs to it: drag there to resize
+    ImGui::SetNextWindowSize(ImVec2(w, h + gut));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.032f, 0.055f, 1));
     ImGui::Begin("##timeline", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float pad = 12 * uiScale, tabH = 24 * uiScale;
+    const float pad = 9 * S;
     const bool live = camOn(), edit = !live && !exp.active;
-
-    // ---- tab strip: click the tab to hide, drag the strip to resize ----
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + tabH), IM_COL32(14, 11, 20, 255));
-    dl->AddLine(ImVec2(x, y), ImVec2(x + w, y), IM_COL32(60, 40, 75, 255));
-    ImGui::PushFont(ui::gSmallFont);
-    const char* label = settings.showTimeline ? "TIMELINE  v" : "TIMELINE  ^";
-    const ImVec2 ts = ImGui::CalcTextSize(label), sz(ts.x + 20 * uiScale, tabH);
     if (settings.showTimeline) {
-        ImGui::SetCursorPos(ImVec2(pad * 0.5f + sz.x, 0));
-        ImGui::InvisibleButton("##resize", ImVec2(std::max(10.0f, w - sz.x - pad), tabH * 0.8f));
+        ImGui::SetCursorScreenPos(ImVec2(x + 20 * S, y - gut));
+        ImGui::InvisibleButton("##resize", ImVec2(std::max(10.0f, w - 40 * S), gut + 4 * S));
         if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-            dl->AddLine(ImVec2(x, y), ImVec2(x + w, y), ImGui::GetColorU32(ui::accent()), 2);
+            dl->AddRectFilled(ImVec2(x + w * 0.5f - 26 * S, y - gut * 0.5f - 1.5f * S), ImVec2(x + w * 0.5f + 26 * S, y - gut * 0.5f + 1.5f * S), ui::accentU(), 2 * S);
         }
-        if (ImGui::IsItemActive()) settings.timelineH = std::clamp((h - ImGui::GetIO().MouseDelta.y) / uiScale, 150.0f, 900.0f);
+        if (ImGui::IsItemActive()) settings.timelineH = std::clamp((h - ImGui::GetIO().MouseDelta.y) / S, 160.0f, 900.0f);
         if (ImGui::IsItemDeactivated()) settings.save();
     }
-    ImGui::SetCursorPos(ImVec2(pad * 0.5f, 0));
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    if (ImGui::InvisibleButton("##tltab", sz)) { settings.showTimeline = !settings.showTimeline; settings.save(); }
-    const bool hov = ImGui::IsItemHovered();
-    dl->AddRectFilled(ImVec2(p0.x, p0.y + 3), ImVec2(p0.x + sz.x, p0.y + sz.y), ImGui::GetColorU32(hov ? ImGuiCol_TabHovered : ImGuiCol_Tab), 5, ImDrawFlags_RoundCornersTop);
-    if (settings.showTimeline) dl->AddLine(ImVec2(p0.x + 4, p0.y + 3), ImVec2(p0.x + sz.x - 4, p0.y + 3), ImGui::GetColorU32(ui::accent()), 2);
-    dl->AddText(ImVec2(p0.x + 10 * uiScale, p0.y + (sz.y - ts.y) * 0.5f + 1), ImGui::GetColorU32(ImGuiCol_Text), label);
-    if (hov) ImGui::SetTooltip(settings.showTimeline ? "Hide the timeline" : "Show the timeline");
-    const std::string info = live ? "LIVE CAMERA" : exp.active ? "EXPORTING" : fmtTime(playT()) + "  /  " + fmtTime(proj.duration());
-    const ImVec2 is = ImGui::CalcTextSize(info.c_str());
-    dl->AddText(ImVec2(x + w - is.x - pad, y + (tabH - is.y) * 0.5f), ImGui::GetColorU32(live ? ImGuiCol_PlotHistogram : ImGuiCol_TextDisabled), info.c_str());
-    ImGui::PopFont();
-    if (!settings.showTimeline) { ImGui::End(); ImGui::PopStyleColor(); ImGui::PopStyleVar(2); return; }
 
     // ---- toolbar ----
     const float fh = ImGui::GetFrameHeight(), g = 2 * uiScale;
     const bool some = edit && !proj.empty();
     const double f = proj.frame();
-    ImGui::SetCursorPos(ImVec2(pad * 0.5f, tabH + 5 * uiScale));
+    const float barY = gut + 8 * S;
+    ImGui::SetCursorPos(ImVec2(pad, barY));
     auto next = [&](float gap) { ImGui::SameLine(0, gap); };
+    if (iconButton("##fold", settings.showTimeline ? Icon::Down : Icon::Up, false, settings.showTimeline ? "Hide the timeline" : "Show the timeline")) { settings.showTimeline = !settings.showTimeline; settings.save(); }
+    next(g);
     ImGui::BeginDisabled(!edit);
     if (iconButton("##undo", Icon::Undo, false, "Undo (Ctrl+Z)")) undo();
     next(g);
@@ -651,8 +574,8 @@ void App::drawTimeline(float x, float y, float w, float h) {
     next(g);
     if (iconButton("##mark", Icon::Marker, false, "Marker (M)")) toggleMarker();
 
-    const float bs = fh * 1.15f, midW = bs * 5 + fh * 0.35f + g * 5;
-    const float leftEnd = ImGui::GetItemRectMax().x - x, rightW = bs * 5 + 100 * uiScale + g * 10 + pad;
+    const float bs = fh * 1.15f, midW = bs * 5 + fh * 1.5f + g * 5;
+    const float leftEnd = ImGui::GetItemRectMax().x - x, rightW = bs * 5 + 100 * uiScale + g * 9 + pad;
     const float mid = std::max(leftEnd + g * 5, std::min(w * 0.5f - midW * 0.5f, w - rightW - midW - g * 6));
     ImGui::SameLine();
     ImGui::SetCursorPosX(mid);
@@ -663,7 +586,17 @@ void App::drawTimeline(float x, float y, float w, float h) {
     if (iconButton("##prev", Icon::PrevFrame, false, "Previous frame (Left)")) { const double t = playT(); player->pause(); seek(t - f); }
     next(g);
     const bool playing = player->playing();
-    if (iconButton("##play", playing ? Icon::Pause : Icon::Play, true, "Play / pause (Space)", 1.5f)) setPlaying(!playing);
+    {
+        const ImVec2 pp = ImGui::GetCursorScreenPos(), pq(pp.x + fh * 1.5f, pp.y + fh);
+        const bool dis = !some;
+        if (ImGui::InvisibleButton("##play", ImVec2(fh * 1.5f, fh))) setPlaying(!playing);
+        const bool ph = ImGui::IsItemHovered();
+        const float rd = ImGui::GetStyle().FrameRounding;
+        if (!dis && ui::theme().glow > 0) ui::halo(dl, pp, pq, rd, ui::accentU(ui::theme().glow * (playing || ph ? 1.0f : 0.5f)), 9 * S);
+        dl->AddRectFilled(pp, pq, ui::accentU(dis ? 0.35f : ph ? 0.85f : 1), rd);
+        drawIcon(dl, playing ? Icon::Pause : Icon::Play, ImVec2((pp.x + pq.x) * 0.5f, (pp.y + pq.y) * 0.5f), fh * 0.23f, ui::onAccent());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Play / pause (Space)");
+    }
     next(g);
     if (iconButton("##next", Icon::NextFrame, false, "Next frame (Right)")) { const double t = playT(); player->pause(); seek(t + f); }
     next(g);
@@ -671,8 +604,18 @@ void App::drawTimeline(float x, float y, float w, float h) {
     next(g);
     if (iconButton("##loop", Icon::Loop, loop, "Loop")) loop = !loop;
 
+    // time, if there is room for it
+    const float midEnd = ImGui::GetItemRectMax().x - x, rightX = std::max(midEnd + g * 3, w - rightW);
+    const std::string now = live ? "Live camera" : fmtTime(playT()), all = live ? "" : " / " + fmtTime(proj.duration());
+    ImFont* mf = ui::gMonoFont;
+    const float nw = mf->CalcTextSizeA(mf->FontSize, FLT_MAX, 0, now.c_str()).x, aw = mf->CalcTextSizeA(mf->FontSize, FLT_MAX, 0, all.c_str()).x;
+    const float tyy = y - gut + barY + std::floor((fh - mf->FontSize) * 0.5f);
+    if (midEnd + nw + 20 * S < rightX) dl->AddText(mf, mf->FontSize, ImVec2(x + midEnd + 12 * S, tyy), live ? ui::accentU() : ui::ink(), now.c_str());
+    if (midEnd + nw + aw + 20 * S < rightX) {
+        dl->AddText(mf, mf->FontSize, ImVec2(x + midEnd + 12 * S + nw, tyy), ImGui::GetColorU32(ImGuiCol_TextDisabled), all.c_str());
+    }
     ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetItemRectMax().x - x + g * 3, w - rightW));
+    ImGui::SetCursorPosX(rightX);
     if (iconButton("##mag", Icon::Magnet, settings.magnet, "Main track magnet (P): clips close gaps by themselves")) { settings.magnet = !settings.magnet; settings.save(); if (settings.magnet) afterEdit(); }
     next(g);
     if (iconButton("##snap", Icon::Snap, settings.snap, "Snapping (N). Hold Ctrl to skip it once")) { settings.snap = !settings.snap; settings.save(); }
@@ -682,8 +625,7 @@ void App::drawTimeline(float x, float y, float w, float h) {
     if (iconButton("##skim", Icon::Skim, settings.skim, "Preview under the mouse (S)")) { settings.skim = !settings.skim; settings.save(); }
     next(g * 3);
     float lz = float(std::log2(tl.pps));
-    ImGui::SetNextItemWidth(90 * uiScale);
-    if (ImGui::SliderFloat("##tz", &lz, -1, 11, "", ImGuiSliderFlags_NoInput)) {
+    if (ui::slider("##tz", &lz, -1, 11, 90 * S)) {
         const double t = playT(), px = (t - tl.scrollX) * tl.pps;
         tl.pps = std::exp2(double(lz));
         tl.scrollX = std::max(0.0, t - px / tl.pps);
@@ -693,11 +635,11 @@ void App::drawTimeline(float x, float y, float w, float h) {
     if (iconButton("##fit", Icon::Fit, false, "Fit the whole timeline (Shift+Z)")) tl.fitNext = true;
     ImGui::EndDisabled();
 
-    const float top = tabH + 5 * uiScale + fh + 5 * uiScale;
-    ImGui::SetCursorPos(ImVec2(0, top));
-    drawLanes(x, y + top, w, h - top);
+    if (settings.showTimeline) {
+        const float top = 8 * S + fh + 7 * S;
+        drawLanes(x + 8 * S, y + top, w - 16 * S, h - top - 8 * S);
+    }
     ImGui::End();
-    ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
 }
 
@@ -731,7 +673,8 @@ void App::drawLanes(float x, float y, float w, float h) {
     auto T = [&](float px) { return tl.scrollX + (px - lx) / tl.pps; };
     const double mt = T(io.MousePos.x);
 
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(9, 7, 13, 255));
+    const float laneR = std::max(3 * S, ui::theme().round * S - 8 * S);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), ui::well(ui::light() ? 0.45f : 0.42f), laneR);
 
     // ---- input surfaces ----
     ImGui::SetCursorScreenPos(ImVec2(lx, y));
@@ -862,7 +805,7 @@ void App::drawLanes(float x, float y, float w, float h) {
         if (hotId) { if (!sel.count(hotId)) sel = {hotId}; ImGui::OpenPopup("##clipmenu"); }
         else ImGui::OpenPopup("##lanemenu");
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * S, 10 * S));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * S, 12 * S));
     if (ImGui::BeginPopup("##clipmenu")) { clipMenu(); ImGui::EndPopup(); }
     if (ImGui::BeginPopup("##lanemenu")) {
         if (ImGui::MenuItem("Import files...", "Ctrl+I")) openFiles(openMediaDialog(), false);
@@ -1026,7 +969,6 @@ void App::drawLanes(float x, float y, float w, float h) {
     // ================= drawing =================
     if (tops.size() != proj.tracks.size()) { tops.clear(); rowsOf(proj, tops); }
     dl->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, ly), IM_COL32(17, 13, 24, 255));
     dl->PushClipRect(ImVec2(lx, y), ImVec2(x + w, y + h), true);
     // ruler
     {
@@ -1036,9 +978,9 @@ void App::drawLanes(float x, float y, float w, float h) {
         ImGui::PushFont(ui::gSmallFont);
         for (int64_t k = int64_t(tl.scrollX / st); k * st < T(lx + lw); ++k) {
             const float px = X(k * st);
-            dl->AddLine(ImVec2(px, ly - 7 * S), ImVec2(px, ly), IM_COL32(120, 95, 140, 200));
-            dl->AddText(ImVec2(px + 4 * S, y + 2 * S), IM_COL32(140, 125, 160, 255), fmtTime(k * st, st < 1).c_str());
-            for (int q = 1; q < 5; ++q) dl->AddLine(ImVec2(X((k + q / 5.0) * st), ly - 3 * S), ImVec2(X((k + q / 5.0) * st), ly), IM_COL32(90, 70, 105, 160));
+            dl->AddLine(ImVec2(px, ly - 7 * S), ImVec2(px, ly), ui::ink(0.30f));
+            dl->AddText(ImVec2(px + 4 * S, y + 2 * S), ui::ink(0.55f), fmtTime(k * st, st < 1).c_str());
+            for (int q = 1; q < 5; ++q) dl->AddLine(ImVec2(X((k + q / 5.0) * st), ly - 3 * S), ImVec2(X((k + q / 5.0) * st), ly), ui::ink(0.16f));
         }
         ImGui::PopFont();
     }
@@ -1063,17 +1005,18 @@ void App::drawLanes(float x, float y, float w, float h) {
         const bool on = sel.count(c.id) > 0;
         const float ra = std::max(a, lx - 8.0f), rb = std::max(ra + 2, std::min(b, lx + lw + 8));
         const ImVec2 p(a, ry), q(std::max(a + 2, b - 1), ry + rh);
+        auto vid = [&](int al) { const ui::Theme& k = ui::theme(); return ImGui::GetColorU32(ImVec4(0.09f + k.accent[0] * 0.24f, 0.07f + k.accent[1] * 0.24f, 0.11f + k.accent[2] * 0.24f, al / 255.0f)); };
         dl->PushClipRect(ImVec2(ra, ry), ImVec2(rb, ry + rh), true);
         const Media* m = c.media ? proj.findMedia(c.media) : nullptr;
         if (kind == TrackKind::Fx) {
             const FxDef& d = fxDef(c.fx);
-            dl->AddRectFilled(p, q, rgba(d.rgb, c.off ? 0.2f : 0.5f, alpha), 4 * S);
-            dl->AddRectFilled(p, ImVec2(p.x + 3 * S, q.y), rgba(d.rgb, 1, alpha), 4 * S, ImDrawFlags_RoundCornersLeft);
-            clipText(dl, ImVec2(std::max(a, lx) + 8 * S, ry + (rh - tH) / 2), b - 4, IM_COL32(255, 250, 255, alpha), d.name);
+            dl->AddRectFilled(p, q, rgba(d.rgb, c.off ? 0.2f : 0.5f, alpha), 6 * S);
+            dl->AddRectFilled(p, ImVec2(p.x + 3 * S, q.y), rgba(d.rgb, 1, alpha), 6 * S, ImDrawFlags_RoundCornersLeft);
+            clipText(dl, ImVec2(std::max(a, lx) + 8 * S, ry + (rh - tH) / 2), b - 4, ui::light() ? IM_COL32(20, 14, 28, alpha) : IM_COL32(255, 250, 255, alpha), d.name);
         } else if (kind == TrackKind::Lyrics) {
             const Clip* o = c.owner ? proj.find(c.owner) : nullptr;
             const bool cut = c.off || (o && (c.end() <= o->start || c.start >= o->end()));
-            dl->AddRectFilled(p, q, cut ? IM_COL32(50, 38, 30, alpha) : IM_COL32(118, 74, 30, alpha), 4 * S);
+            dl->AddRectFilled(p, q, cut ? IM_COL32(50, 38, 30, alpha) : IM_COL32(118, 74, 30, alpha), 6 * S);
             const int pal = proj.styles[size_t(c.style)].palette;
             for (auto& y : c.syl) {   // a tick per syllable, in its rhyme color
                 const float sx = X(c.start - c.in + y.t), sw = std::max(2.0f, float(y.dur * tl.pps) - 1);
@@ -1084,7 +1027,7 @@ void App::drawLanes(float x, float y, float w, float h) {
             clipText(dl, ImVec2(std::max(a, lx) + 6 * S, ry + 3 * S), b - 4, IM_COL32(255, 244, 228, cut ? alpha / 2 : alpha), proj.captionText(c).c_str());
         } else {
             const bool audio = kind == TrackKind::Audio;
-            dl->AddRectFilled(p, q, audio ? IM_COL32(20, 78, 72, alpha) : IM_COL32(56, 38, 84, alpha), 4 * S);
+            dl->AddRectFilled(p, q, audio ? IM_COL32(20, 78, 72, alpha) : vid(alpha), 6 * S);
             const float bar = audio ? 0 : tH + 3 * S, wave = m && m->audio && !audio ? rh * 0.26f : 0;
             const float s0 = ry + bar, s1 = ry + rh - wave;
             if (m) {
@@ -1121,16 +1064,16 @@ void App::drawLanes(float x, float y, float w, float h) {
         if (c.fadeIn > 0) dl->AddTriangleFilled(p, ImVec2(X(c.start + c.fadeIn), ry), ImVec2(a, ry + rh), IM_COL32(0, 0, 0, 120));
         if (c.fadeOut > 0) dl->AddTriangleFilled(ImVec2(X(c.end() - c.fadeOut), ry), ImVec2(q.x, ry), q, IM_COL32(0, 0, 0, 120));
         if (on) {
-            dl->AddRect(p, q, IM_COL32(255, 245, 255, 255), 4 * S, 0, 2 * S);
-            for (float ex : {p.x + 3 * S, q.x - 3 * S}) dl->AddLine(ImVec2(ex, ry + rh * 0.3f), ImVec2(ex, ry + rh * 0.7f), IM_COL32(255, 245, 255, 255), 2 * S);
-        } else if (hotId == c.id) dl->AddRect(p, q, IM_COL32(255, 235, 255, 130), 4 * S);
+            dl->AddRect(p, q, ui::accentU(), 6 * S, 0, 2.2f * S);
+            for (float ex : {p.x + 3 * S, q.x - 3 * S}) dl->AddLine(ImVec2(ex, ry + rh * 0.3f), ImVec2(ex, ry + rh * 0.7f), IM_COL32_WHITE, 2 * S);
+        } else if (hotId == c.id) dl->AddRect(p, q, ui::ink(0.5f), 6 * S);
         dl->PopClipRect();
     };
     for (int i = 0; i < int(proj.tracks.size()); ++i) {
         const float ry = y0 + tops[i], rh = rowH(proj, i);
-        dl->AddRectFilled(ImVec2(lx, ry), ImVec2(x + w, ry + rh), i == proj.mainTrack() ? IM_COL32(27, 20, 37, 255) : IM_COL32(18, 14, 25, 255));
+        dl->AddRectFilled(ImVec2(lx, ry), ImVec2(x + w, ry + rh), ui::ink(i == proj.mainTrack() ? 0.085f : 0.045f), 5 * S);
         for (auto& c : proj.tracks[i].clips) drawClip(c, proj.tracks[i].kind, ry, rh, proj.tracks[i].hidden ? 90 : 255);
-        if (proj.tracks[i].locked) for (float px = lx - std::fmod(float(tl.scrollX * tl.pps), 14 * S); px < x + w; px += 14 * S) dl->AddLine(ImVec2(px, ry + rh), ImVec2(px + rh * 0.5f, ry), IM_COL32(255, 255, 255, 14));
+        if (proj.tracks[i].locked) for (float px = lx - std::fmod(float(tl.scrollX * tl.pps), 14 * S); px < x + w; px += 14 * S) dl->AddLine(ImVec2(px, ry + rh), ImVec2(px + rh * 0.5f, ry), ui::ink(0.07f));
     }
     // dragged clip follows the mouse while the magnet reorders underneath
     if (tl.mode == Timeline::Move && tl.moved) {
@@ -1151,7 +1094,7 @@ void App::drawLanes(float x, float y, float w, float h) {
     }
     if (ghostMedia) if (const Media* m = proj.findMedia(ghostMedia)) {
         const double t = tl.snapLine >= 0 ? tl.snapLine : mt;
-        dl->AddRectFilled(ImVec2(X(t), io.MousePos.y - 22 * S), ImVec2(X(t + (m->kind == MediaKind::Image ? 5 : m->dur)), io.MousePos.y + 22 * S), IM_COL32(150, 100, 220, 120), 4 * S);
+        dl->AddRectFilled(ImVec2(X(t), io.MousePos.y - 22 * S), ImVec2(X(t + (m->kind == MediaKind::Image ? 5 : m->dur)), io.MousePos.y + 22 * S), ui::accentU(0.45f), 4 * S);
     }
     if (tl.mode == Timeline::Marquee && tl.moved) {
         const ImVec2 a(X(tl.grabT), tl.grabY - tl.scrollY);
@@ -1162,39 +1105,38 @@ void App::drawLanes(float x, float y, float w, float h) {
     ImGui::PopFont();
     if (tl.snapLine >= 0) dl->AddLine(ImVec2(X(tl.snapLine), ly), ImVec2(X(tl.snapLine), y + h), IM_COL32(90, 240, 220, 230), 1.5f * S);
     if (proj.empty()) {
-        const char* msg = camOn() ? "Live camera - use Record or Clip to capture it" : "Drop photos, videos or music here";
+        const char* msg = camOn() ? "The camera is live. Use Record or Clip to capture it." : proj.media.empty() ? "Your timeline is empty. Drop files here to start." : "Drag something from Media down here";
         const ImVec2 ts = ImGui::CalcTextSize(msg);
         dl->AddText(ImVec2(lx + (lw - ts.x) / 2, ly + (lh - ts.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), msg);
     }
     dl->PopClipRect();
     // blade line, skim line, playhead
     if (tl.blade && hotId) dl->AddLine(ImVec2(io.MousePos.x, ly), ImVec2(io.MousePos.x, y + h), IM_COL32(255, 220, 90, 230), 1.5f * S);
-    if (tl.skimming) dl->AddLine(ImVec2(X(player->position()), y), ImVec2(X(player->position()), y + h), IM_COL32(255, 210, 110, 200), 1);
+    if (tl.skimming) dl->AddLine(ImVec2(X(player->position()), y), ImVec2(X(player->position()), y + h), ui::accentU(0.7f), 1);
     if (!proj.empty()) {
         const float px = X(playT());
-        dl->AddLine(ImVec2(px, y), ImVec2(px, y + h), IM_COL32(250, 240, 255, 255), 1.6f * S);
-        dl->AddRectFilled(ImVec2(px - 5 * S, y), ImVec2(px + 5 * S, y + 10 * S), IM_COL32(250, 240, 255, 255), 2 * S);
-        dl->AddTriangleFilled(ImVec2(px - 5 * S, y + 9 * S), ImVec2(px + 5 * S, y + 9 * S), ImVec2(px, y + 15 * S), IM_COL32(250, 240, 255, 255));
+        dl->AddLine(ImVec2(px, y), ImVec2(px, y + h), ui::ink(), 1.6f * S);
+        dl->AddRectFilled(ImVec2(px - 5 * S, y), ImVec2(px + 5 * S, y + 10 * S), ui::ink(), 2 * S);
+        dl->AddTriangleFilled(ImVec2(px - 5 * S, y + 9 * S), ImVec2(px + 5 * S, y + 9 * S), ImVec2(px, y + 15 * S), ui::ink());
     }
     dl->PopClipRect();
 
     // ---- track headers ----
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(lx, y + h), IM_COL32(14, 11, 20, 255));
-    dl->AddLine(ImVec2(lx, y), ImVec2(lx, y + h), IM_COL32(60, 40, 75, 255));
+    dl->AddLine(ImVec2(lx, y + 6 * S), ImVec2(lx, y + h - 6 * S), ui::ink(0.08f));
     {   // speaker level and volume
         const float cy = y + rulerH / 2;
         ImGui::SetCursorScreenPos(ImVec2(x + 6 * S, y));
         const bool click = ImGui::InvisibleButton("##mute", ImVec2(20 * S, rulerH));
         if (click) { settings.volume = settings.volume > 0 ? 0.0f : 1.0f; player->setVolume(settings.volume); settings.save(); }
-        drawIcon(dl, settings.volume > 0 ? Icon::Speaker : Icon::SpeakerOff, ImVec2(x + 15 * S, cy), 5.5f * S, IM_COL32(190, 175, 205, 255));
+        drawIcon(dl, settings.volume > 0 ? Icon::Speaker : Icon::SpeakerOff, ImVec2(x + 15 * S, cy), 5.5f * S, ui::ink(0.75f));
         const float bx = x + 30 * S, bw = headW - 40 * S;
         ImGui::SetCursorScreenPos(ImVec2(bx, y));
         ImGui::InvisibleButton("##vol", ImVec2(bw, rulerH));
         if (ImGui::IsItemActive()) { settings.volume = std::clamp((io.MousePos.x - bx) / bw, 0.0f, 1.0f); player->setVolume(settings.volume); }
         if (ImGui::IsItemDeactivated()) settings.save();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(player->hasSound() ? "Listening volume (exports are not changed)" : "No speakers or headphones found");
-        dl->AddRectFilled(ImVec2(bx, cy - 3 * S), ImVec2(bx + bw, cy + 3 * S), IM_COL32(40, 30, 52, 255), 3);
-        dl->AddRectFilled(ImVec2(bx, cy - 3 * S), ImVec2(bx + bw * settings.volume, cy + 3 * S), IM_COL32(95, 70, 120, 255), 3);
+        dl->AddRectFilled(ImVec2(bx, cy - 3 * S), ImVec2(bx + bw, cy + 3 * S), ui::ink(0.14f), 3 * S);
+        dl->AddRectFilled(ImVec2(bx, cy - 3 * S), ImVec2(bx + bw * settings.volume, cy + 3 * S), ui::ink(0.45f), 3 * S);
         const float lv = player->playing() ? std::min(1.0f, player->level()) : 0;
         if (lv > 0.01f) dl->AddRectFilled(ImVec2(bx, cy - 1.5f * S), ImVec2(bx + bw * settings.volume * lv, cy + 1.5f * S), lv > 0.95f ? IM_COL32(255, 110, 90, 255) : IM_COL32(110, 230, 170, 255), 2);
     }
@@ -1214,16 +1156,15 @@ void App::drawLanes(float x, float y, float w, float h) {
         else if (i == proj.mainTrack()) std::snprintf(name, sizeof name, "Main");
         else std::snprintf(name, sizeof name, "Layer %d", overlay--);
         const bool tall = rh > 36 * S;
-        dl->AddRectFilled(ImVec2(x, ry), ImVec2(lx - 1, ry + rh), IM_COL32(20, 15, 28, 255));
         dl->AddText(ImVec2(x + 8 * S, tall ? ry + 5 * S : ry + (rh - tH) / 2), ImGui::GetColorU32(ImGuiCol_Text), name);
         ImGui::PushID(t.id);
-        const float bs = 18 * S, by = tall ? ry + rh - bs - 3 * S : ry + (rh - bs) / 2;
+        const float bs = 19 * S, by = tall ? ry + rh - bs - 3 * S : ry + (rh - bs) / 2;
         float bx = lx - 5 * S - bs;
         auto btn = [&](const char* id, Icon ic, bool lit, const char* tip) {
             if (by < ly - bs || by > y + h) { bx -= bs + 2 * S; return false; }
             ImGui::SetCursorScreenPos(ImVec2(bx, by));
             const bool r = ImGui::InvisibleButton(id, ImVec2(bs, bs)) && edit;
-            drawIcon(dl, ic, ImVec2(bx + bs / 2, by + bs / 2), 5 * S, lit ? ImGui::GetColorU32(ui::accent()) : ImGui::IsItemHovered() ? IM_COL32(255, 245, 255, 255) : IM_COL32(140, 125, 155, 255));
+            drawIcon(dl, ic, ImVec2(bx + bs / 2, by + bs / 2), 5 * S, lit ? ImGui::GetColorU32(ui::accent()) : ui::ink(ImGui::IsItemHovered() ? 1 : 0.42f));
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
             bx -= bs + 2 * S;
             return r;

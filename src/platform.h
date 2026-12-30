@@ -51,6 +51,8 @@ struct Settings {
     bool checkUpdates = true;   // look for a new version at startup
     float volume = 1;
     int exportQuality = 1;
+    std::string theme = "Smear Purple", themeOwn;   // preset name or "Yours"; themeOwn = the user's colors
+    bool leftOpen = true;
     void load();
     void save() const;
 };

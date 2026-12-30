@@ -16,6 +16,7 @@
 #include "common.h"
 #include "encoder.h"
 #include "gif.h"
+#include "glass.h"
 #include "glyphs.h"
 #include "lyrics.h"
 #include "media_cache.h"
@@ -35,13 +36,9 @@ using namespace sm;
 
 constexpr int kClipMaxSeconds = 120;
 constexpr int kClipFps = 30;
-enum Tab { TabMedia = 0, TabLyrics, TabTimed, TabStyle, TabEffects, TabOutput, TabSettings, TabCount };
-enum class Icon { ToStart, PrevFrame, Play, Pause, NextFrame, ToEnd, Undo, Redo, Select, Blade, Split, CutLeft, CutRight,
-                  Trash, Magnet, Snap, Link, Skim, Marker, Eye, EyeOff, Speaker, SpeakerOff, Lock, Unlock, Loop, Fit };
-
-bool accentButton(const char* label, const ImVec2& size = ImVec2(0, 0));
-bool iconButton(const char* id, Icon icon, bool on = false, const char* tip = nullptr, float width = 1.15f);
-void drawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float r, ImU32 col);
+// Left: things you add. Right: things you adjust. Output and Settings open on top.
+enum Tab { TabMedia = 0, TabTimed, TabLyrics, TabStyle, TabEffects, TabLyricStyle, TabClip, TabOutput, TabSettings };
+enum SettingsPage { PageThemes = 0, PageGeneral, PageCameras, PageCapture, PageKeys, PageAbout, PageCount };
 std::string fmtTime(double t, bool cents = true);
 
 struct App {
@@ -55,6 +52,8 @@ struct App {
     GpuRenderer gpu;
     CpuRenderer cpu;
     unsigned cpuTex = 0, iconTex = 0;
+    Backdrop backdrop;
+    bool glassOk = false;
     int outW = 1280, outH = 720;
     std::map<std::string, GlyphSet> glyphSets;
     Params params, eff, lastParams;     // params = sliders, eff = sliders + timed blocks
@@ -146,13 +145,22 @@ struct App {
     std::string pendingInstall;         // installer to start once everything is closed
 
     // ---- ui ----
-    int forceTab = -1, curTab = 0;
+    int forceTab = -1;                  // panel to bring up next frame
+    int leftTab = TabMedia, rightTab = TabStyle, rightBack = TabStyle;   // rightBack: where to go when nothing is selected
+    std::set<int> lastSel;
+    bool settingsPopup = false, exportPopup = false, camPopup = false;
+    int settingsPage = 0;
+    ui::Theme themeNow;
+    bool themeDirty = false, escUsed = false, panels = true;   // panels: H hides everything but the art
+    ImVec2 dropAt{0, 0};                // where the export and camera panels hang
     std::string toast;
     double toastUntil = 0;
     std::vector<std::string> askOpen;   // files waiting for "start fresh or add?"
     bool askOpenPopup = false, focusSpeed = false, askNew = false;
     std::vector<std::string> presets;
     bool presetsListed = false;
+    ImVec2 toastAt{0, 0};
+    float toastW = 0;
     ImVec2 tlMin{0, 0}, tlMax{0, 0};    // timeline area, for file drops
     bool hadInput = false;
 
@@ -216,21 +224,31 @@ struct App {
     void range(double& a, double& b) const;
 
     // ---- panels.cpp ----
-    void drawTopBar(float h);
-    void drawSidePanel(float x, float y, float w, float h);
+    void openTab(int t);
+    void drawTopBar(float x, float y, float w, float h);
+    void drawRail(float x, float y, float w, float h);
+    void drawLeft(float x, float y, float w, float h);
+    void drawRight(float x, float y, float w, float h);
     void tabStyle();
     void tabEffects();
-    void tabOutput();
-    void tabSettings();
     void presetRow();
     void drawPreview(float x, float y, float w, float h);
-    void drawStatusBar(float y, float w, float h);
+    void drawToast();
     void drawClipPopup();
     void drawUpdatePopup();
     void drawOpenPopup();
 
+    // ---- settings_ui.cpp ----
+    void drawSettings();
+    void drawExportPopup();
+    void drawCameraPopup();
+    void pageThemes();
+    void setTheme(const ui::Theme& t);
+    void vcamSwitch(bool on);
+
     // ---- lyrics_ui.cpp ----
     void tabLyrics();
+    void tabLyricStyle();
     bool lyricStyleUi(LyricStyle& s);
     void captionInspector(Clip& c, bool& changed);
     void askLyrics(int clip);
@@ -245,7 +263,7 @@ struct App {
     float timelineHeight(float avail) const;
     void drawTimeline(float x, float y, float w, float h);
     void drawLanes(float x, float y, float w, float h);
-    void drawInspector(float x, float y, float w, float h);
+    void tabClip();
     void clipMenu();
     void shortcuts();
     void splitAt(double t, bool all);

@@ -19,6 +19,15 @@ stb_image / stb_image_write  -  public domain (or MIT), Sean Barrett
 JetBrains Mono  -  SIL Open Font License 1.1 (see JetBrainsMono-OFL.txt)
   Copyright 2020 The JetBrains Mono Project Authors
 
+Figtree  -  SIL Open Font License 1.1 (text below)
+  Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
+
+Syne  -  SIL Open Font License 1.1 (text below), reduced to basic Latin letters
+  Copyright 2017 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
+
+Tabler Icons  -  MIT License, reduced to the icons used
+  Copyright (c) 2020-2026 Pawel Kuna
+
 VCamSample (Simon Mourier)  -  MIT License. The virtual camera source follows its structure.
   Copyright (c) 2023 Simon Mourier
 

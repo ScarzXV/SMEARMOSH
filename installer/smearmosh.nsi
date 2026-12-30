@@ -1,11 +1,11 @@
 ; SMEARMOSH installer (NSIS 3). Built by package_release.sh:
-;   makensis -DVERSION=0.8.0 -DSRCDIR=<dist folder> -DOUTFILE=<setup.exe> installer/smearmosh.nsi
+;   makensis -DVERSION=0.9.0 -DSRCDIR=<dist folder> -DOUTFILE=<setup.exe> installer/smearmosh.nsi
 Unicode true
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !define VERSION "0.8.0"
+  !define VERSION "0.9.0"
 !endif
 !ifndef SRCDIR
   !error "Pass -DSRCDIR=<folder with smearmosh.exe>"
@@ -122,7 +122,7 @@ Section "Virtual camera (Windows 11)" SecVcam
   ; registers smearmosh_vcam.dll so OBS / Discord can see the SMEARMOSH camera
   ExecWait '"$INSTDIR\smearmosh.exe" --install-vcam' $0
   ${If} $0 != 0
-    DetailPrint "Virtual camera setup skipped (code $0). It can be installed later from the Output tab."
+    DetailPrint "Virtual camera setup skipped (code $0). It can be installed later from the Camera button."
   ${EndIf}
 SectionEnd
 
